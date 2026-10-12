@@ -38,4 +38,10 @@ urlpatterns = [
             "portal.urls"
         )
     ),
+    path(
+        "hotspot/",
+        include(
+            "hotspot.urls"
+        )
+    ),
 ]

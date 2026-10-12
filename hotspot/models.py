@@ -433,3 +433,82 @@ class HotspotSession(models.Model):
 
     def __str__(self):
         return f"{self.voucher.code} - {self.mac_address}"
+
+
+# Hotspot notification log model
+class HotspotNotificationLog(models.Model):
+    NOTIFICATION_TYPES = [
+        ("voucher_sms", "Voucher SMS"),
+    ]
+
+    DELIVERY_STATUSES = [
+        ("sent", "Sent"),
+        ("failed", "Failed"),
+    ]
+
+    purchase = models.ForeignKey(
+        HotspotPurchase,
+        on_delete=models.PROTECT,
+        related_name="notification_logs",
+    )
+
+    notification_type = models.CharField(
+        max_length=30,
+        choices=NOTIFICATION_TYPES,
+    )
+
+    message = models.TextField()
+
+    phone_number = models.CharField(
+        max_length=20,
+    )
+
+    delivery_status = models.CharField(
+        max_length=20,
+        choices=DELIVERY_STATUSES,
+    )
+
+    gateway_message_id = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+    )
+
+    gateway_response = models.TextField(
+        blank=True,
+        null=True,
+    )
+
+    sent_at = models.DateTimeField(
+        blank=True,
+        null=True,
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True,
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Hotspot Notification Log"
+        verbose_name_plural = "Hotspot Notification Logs"
+        constraints = [
+            models.UniqueConstraint(
+                fields=[
+                    "purchase",
+                    "notification_type",
+                ],
+                name="unique_hotspot_purchase_notification",
+            ),
+        ]
+
+    def __str__(self):
+        return (
+            f"{self.purchase.payment_reference} - "
+            f"{self.notification_type} - "
+            f"{self.delivery_status}"
+        )

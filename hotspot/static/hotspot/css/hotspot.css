@@ -1,0 +1,369 @@
+:root {
+    --nexavo-primary: #00BFFF;
+    --nexavo-dark: #0A0F2C;
+    --nexavo-success: #39FF14;
+    --nexavo-light: #F4F6F9;
+    --nexavo-card: #FFFFFF;
+    --nexavo-text: #2C3E50;
+    --nexavo-muted: #7A869A;
+}
+
+
+/* Base */
+
+body {
+    background: var(--nexavo-light);
+    color: var(--nexavo-text);
+    font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+}
+
+
+/* Header */
+
+.hotspot-header {
+    background: var(--nexavo-dark);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+
+.hotspot-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: #FFFFFF !important;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-decoration: none;
+}
+
+
+.hotspot-brand small {
+    display: block;
+    color: var(--nexavo-primary);
+    font-size: 0.68rem;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+}
+
+
+.hotspot-logo {
+    width: 38px;
+    height: 38px;
+    object-fit: contain;
+}
+
+
+.hotspot-help {
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 0.9rem;
+}
+
+
+/* Hero */
+
+.hotspot-hero {
+    background: var(--nexavo-dark);
+    color: #FFFFFF;
+    padding: 3.5rem 0 5rem;
+}
+
+
+.hero-icon {
+    width: 64px;
+    height: 64px;
+    margin: 0 auto 1.25rem;
+    border-radius: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 191, 255, 0.12);
+    border: 1px solid rgba(0, 191, 255, 0.25);
+    color: var(--nexavo-primary);
+    font-size: 1.8rem;
+}
+
+
+.hotspot-hero h1 {
+    font-weight: 700;
+    letter-spacing: -0.5px;
+}
+
+
+.hotspot-hero .lead {
+    color: rgba(255, 255, 255, 0.72);
+    font-size: 1.05rem;
+}
+
+
+/* Plans */
+
+.plans-section {
+    padding: 0 0 4rem;
+    margin-top: -2.5rem;
+}
+
+
+.plan-card {
+    background: var(--nexavo-card);
+    border: 1px solid rgba(0, 0, 0, 0.05);
+    border-radius: 16px;
+    box-shadow: 0 4px 20px rgba(10, 15, 44, 0.06);
+    padding: 1.5rem;
+    display: flex;
+    flex-direction: column;
+    transition:
+        transform 0.25s cubic-bezier(0.165, 0.84, 0.44, 1),
+        box-shadow 0.25s ease;
+}
+
+
+.plan-card:hover {
+    transform: translateY(-5px);
+    box-shadow: 0 12px 30px rgba(10, 15, 44, 0.12);
+}
+
+
+.plan-card-header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 1.25rem;
+}
+
+
+.plan-icon {
+    width: 42px;
+    height: 42px;
+    flex-shrink: 0;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 191, 255, 0.1);
+    color: var(--nexavo-primary);
+    font-size: 1.15rem;
+}
+
+
+.plan-card h2 {
+    margin: 0;
+    font-size: 1.1rem;
+    font-weight: 700;
+}
+
+
+/* Price */
+
+.plan-price {
+    margin-bottom: 1.5rem;
+}
+
+
+.currency {
+    color: var(--nexavo-muted);
+    font-size: 0.85rem;
+    font-weight: 600;
+    vertical-align: top;
+    position: relative;
+    top: 0.3rem;
+}
+
+
+.amount {
+    color: var(--nexavo-dark);
+    font-size: 2.3rem;
+    line-height: 1;
+    font-weight: 800;
+}
+
+
+/* Details */
+
+.plan-details {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+}
+
+
+.plan-detail {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    color: var(--nexavo-text);
+    font-size: 0.88rem;
+}
+
+
+.plan-detail i {
+    width: 18px;
+    color: var(--nexavo-primary);
+    text-align: center;
+}
+
+
+/* Button */
+
+.btn-hotspot {
+    background: var(--nexavo-primary);
+    border: none;
+    color: #FFFFFF;
+    font-weight: 600;
+    padding: 0.65rem 1rem;
+    border-radius: 10px;
+}
+
+
+.btn-hotspot:hover {
+    background: #00a7e6;
+    color: #FFFFFF;
+}
+
+
+.btn-hotspot.disabled,
+.btn-hotspot:disabled {
+    opacity: 0.7;
+}
+
+
+/* Coming-soon note */
+
+.plan-coming-soon {
+    display: block;
+    margin-top: 0.6rem;
+    color: var(--nexavo-muted);
+    text-align: center;
+    font-size: 0.72rem;
+}
+
+
+/* Empty state */
+
+.empty-plans {
+    background: #FFFFFF;
+    border-radius: 16px;
+    padding: 4rem 2rem;
+    box-shadow: 0 4px 20px rgba(10, 15, 44, 0.05);
+}
+
+
+.empty-icon {
+    color: var(--nexavo-muted);
+    font-size: 3rem;
+    margin-bottom: 1rem;
+}
+
+
+/* Footer */
+
+.hotspot-footer {
+    margin-top: auto;
+    padding: 2rem 0;
+    background: #FFFFFF;
+    border-top: 1px solid rgba(0, 0, 0, 0.05);
+    color: #8A94A6;
+    font-size: 0.875rem;
+}
+
+
+.hotspot-footer small {
+    color: #A5ADBA;
+}
+
+.hotspot-purchase-card {
+    overflow: hidden;
+}
+
+.hotspot-purchase-icon {
+    width: 64px;
+    height: 64px;
+    margin: 0 auto;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 191, 255, 0.1);
+    color: var(--nexavo-primary);
+    font-size: 1.75rem;
+}
+
+.hotspot-purchase-price {
+    color: var(--nexavo-dark);
+    font-size: 2.5rem;
+    font-weight: 800;
+    line-height: 1;
+}
+
+.hotspot-purchase-price .small {
+    font-size: 0.9rem;
+    font-weight: 600;
+    vertical-align: middle;
+}
+
+.hotspot-purchase-summary {
+    display: grid;
+    gap: 0.75rem;
+}
+
+.summary-item {
+    display: flex;
+    align-items: center;
+    padding: 0.75rem 1rem;
+    border-radius: 10px;
+    background: var(--nexavo-light);
+}
+
+.summary-item i {
+    color: var(--nexavo-primary);
+}
+
+/* Payment waiting page */
+
+.payment-status-icon {
+    width: 72px;
+    height: 72px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: rgba(0, 191, 255, 0.10);
+    color: var(--nexavo-primary);
+    font-size: 2rem;
+}
+
+.plan-summary {
+    padding: 1rem;
+    border-radius: 0.75rem;
+    background: var(--nexavo-light);
+}
+
+.payment-instructions {
+    padding: 1.25rem;
+    border-radius: 0.75rem;
+    background: rgba(0, 191, 255, 0.05);
+}
+
+.payment-instructions > div:first-child {
+    color: var(--nexavo-primary);
+}
+
+.waiting-indicator {
+    padding: 1rem 0;
+}
+
+.waiting-indicator .spinner-border {
+    width: 2rem;
+    height: 2rem;
+    color: var(--nexavo-primary);
+}
+
+.payment-reference {
+    padding: 0.85rem 1rem;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 0.75rem;
+    background: #fff;
+}

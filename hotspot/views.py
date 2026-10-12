@@ -1,3 +1,199 @@
-from django.shortcuts import render
+from django.http import JsonResponse
+from django.shortcuts import (
+    render,
+    get_object_or_404,
+)
 
-# Create your views here.
+from services.mpesa_service import MpesaService
+
+from .forms import HotspotPurchaseForm
+from .models import (
+    HotspotPlan,
+    HotspotPurchase,
+)
+
+from .services.purchase_service import (
+    create_hotspot_purchase,
+    PurchaseServiceError,
+)
+
+def _format_duration(minutes):
+    """Return a human-readable duration for a time-based plan."""
+    if not minutes:
+        return None
+
+    days, remainder = divmod(minutes, 1440)
+    hours, remaining_minutes = divmod(remainder, 60)
+
+    if days and not hours and not remaining_minutes:
+        return f"{days} day" if days == 1 else f"{days} days"
+
+    if hours and not remaining_minutes:
+        return f"{hours} hour" if hours == 1 else f"{hours} hours"
+
+    parts = []
+
+    if days:
+        parts.append(f"{days} day" if days == 1 else f"{days} days")
+
+    if hours:
+        parts.append(f"{hours} hour" if hours == 1 else f"{hours} hours")
+
+    if remaining_minutes:
+        parts.append(
+            f"{remaining_minutes} minute"
+            if remaining_minutes == 1
+            else f"{remaining_minutes} minutes"
+        )
+
+    return " ".join(parts)
+
+
+def _format_data_limit(data_limit_mb):
+    """Return a human-readable data allowance."""
+    if data_limit_mb is None:
+        return None
+
+    if data_limit_mb >= 1024 and data_limit_mb % 1024 == 0:
+        gb = data_limit_mb // 1024
+        return f"{gb} GB"
+
+    return f"{data_limit_mb} MB"
+
+
+def plans_view(request):
+    plans = HotspotPlan.objects.filter(
+        active=True
+    )
+
+    for plan in plans:
+        plan.display_duration = _format_duration(
+            plan.duration_minutes
+        )
+        plan.display_data_limit = _format_data_limit(
+            plan.data_limit_mb
+        )
+
+    return render(
+        request,
+        "hotspot/plans.html",
+        {
+            "plans": plans,
+        },
+    )
+
+
+def _mask_phone_number(phone_number):
+    """Return a masked Kenyan phone number for display."""
+    if not phone_number:
+        return ""
+
+    return f"••••••••{phone_number[-4:]}"
+
+
+def purchase_view(request, plan_id):
+    plan = get_object_or_404(
+        HotspotPlan,
+        pk=plan_id,
+        active=True,
+    )
+
+    plan.display_duration = _format_duration(
+        plan.duration_minutes
+    )
+    plan.display_data_limit = _format_data_limit(
+        plan.data_limit_mb
+    )
+
+    if request.method == "POST":
+        form = HotspotPurchaseForm(request.POST)
+
+        if form.is_valid():
+            try:
+                purchase = create_hotspot_purchase(
+                    plan=plan,
+                    payment_method="mpesa",
+                    phone_number=form.cleaned_data["phone_number"],
+                )
+
+                mpesa_service = MpesaService()
+
+                stk_result = mpesa_service.initiate_stk_push(
+                    amount=purchase.amount,
+                    phone_number=purchase.phone_number,
+                    account_reference=purchase.payment_reference,
+                    transaction_description="Nexavo Hotspot",
+                )
+
+            except PurchaseServiceError as exc:
+                form.add_error(None, str(exc))
+
+            else:
+                if stk_result["success"]:
+                    return render(
+                        request,
+                        "hotspot/payment_waiting.html",
+                    
+                        {
+                            "purchase": purchase,
+                            "stk_request": stk_result["stk_request"],
+                            "masked_phone": _mask_phone_number(
+                                purchase.phone_number
+                            ),
+                        }
+                    )
+                form.add_error(
+                    None,
+                    "We could not initiate the M-Pesa payment request. "
+                    "Please try again.",
+                )
+
+    else:
+        form = HotspotPurchaseForm()
+
+    return render(
+        request,
+        "hotspot/purchase.html",
+        {
+            "plan": plan,
+            "form": form,
+        },
+    )
+
+def payment_status_view(request, reference):
+    purchase = get_object_or_404(
+        HotspotPurchase,
+        payment_reference=reference,
+    )
+
+    return JsonResponse({
+        "status": purchase.status,
+    })
+
+def voucher_view(request, reference):
+    purchase = get_object_or_404(
+        HotspotPurchase.objects.select_related(
+            "plan",
+            "voucher",
+        ),
+        payment_reference=reference,
+    )
+
+    if purchase.status != "paid" or not purchase.voucher:
+        return render(
+            request,
+            "hotspot/voucher_unavailable.html",
+            {
+                "purchase": purchase,
+            },
+            status=404,
+        )
+
+    return render(
+        request,
+        "hotspot/voucher.html",
+        {
+            "purchase": purchase,
+            "voucher": purchase.voucher,
+        },
+    )

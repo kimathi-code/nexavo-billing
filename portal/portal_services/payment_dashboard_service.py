@@ -352,9 +352,10 @@ def initiate_mpesa_payment(
     )
 
     response = mpesa_service.initiate_stk_push(
-        client,
-        amount,
-        override_phone=payment_phone,
+        amount=amount,
+        phone_number=payment_phone,
+        account_reference=client.account_number,
+        transaction_description="Internet Subscription",
     )
 
     if response.get("success"):

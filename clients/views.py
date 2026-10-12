@@ -325,7 +325,12 @@ def initiate_stk_push_view(request):
 
         # Fire off payment initiation
         mpesa_service = MpesaService()
-        result = mpesa_service.initiate_stk_push(client, amount)
+        result = mpesa_service.initiate_stk_push(
+            amount=amount,
+            phone_number=client.phone,
+            account_reference=client.account_number,
+            transaction_description="Internet Subscription",
+        )
         
         # Determine status code based on service response success flag
         status_code = 200 if result.get("success") else 400

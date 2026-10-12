@@ -24,6 +24,10 @@ from hotspot.services.purchase_service import (
     PurchaseServiceError,
 )
 
+from hotspot.services.hotspot_notification_service import (
+    send_hotspot_voucher_sms,
+)
+
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -81,24 +85,17 @@ class MpesaService:
     
     
     #INTIATE STK PUSH
-
     def initiate_stk_push(
-        
         self,
-
-        client,
-
         amount,
-
-        override_phone=None
-
+        phone_number,
+        account_reference,
+        transaction_description,
     ):
-
         timestamp = datetime.now().strftime(
             "%Y%m%d%H%M%S"
         )
 
-        # Generate password and encode it in base64
         password = base64.b64encode(
             (
                 self.shortcode
@@ -110,21 +107,13 @@ class MpesaService:
         access_token = self.get_access_token()
 
         headers = {
-
             "Authorization": f"Bearer {access_token}",
-
-            "Content-Type": "application/json"
+            "Content-Type": "application/json",
         }
 
-        # Convert stored phone number into Daraja format.
-        # Use override phone if provided, otherwise use the client's stored phone number.
-        payment_phone = (
-            override_phone
-            or client.phone
-        )
-
+        # Convert phone number into Daraja format.
         phone = normalize_phone_number(
-            payment_phone
+            phone_number
         )
 
         logger.info(
@@ -132,78 +121,64 @@ class MpesaService:
             "Account: %s | "
             "Amount: %s | "
             "Phone: %s",
-            client.account_number,
+            account_reference,
             amount,
-            payment_phone,
+            phone,
         )
 
         payload = {
-
             "BusinessShortCode": self.shortcode,
-
             "Password": password,
-
             "Timestamp": timestamp,
-
             "TransactionType": "CustomerPayBillOnline",
-
             "Amount": int(amount),
-
             "PartyA": phone,
-
             "PartyB": self.shortcode,
-
             "PhoneNumber": phone,
-
             "CallBackURL": self.stk_callback_url,
-
-            "AccountReference": client.account_number,
-
-            "TransactionDesc": "Internet Subscription"
+            "AccountReference": account_reference,
+            "TransactionDesc": transaction_description,
         }
 
-
-        # POST request
         try:
             logger.info(
                 "STK Payload: %s",
-                payload
+                payload,
             )
+
             response = requests.post(
                 "https://sandbox.safaricom.co.ke/mpesa/stkpush/v1/processrequest",
                 json=payload,
                 headers=headers,
-                timeout=30
+                timeout=30,
             )
 
             response.raise_for_status()
             response_data = response.json()
-        except requests.RequestException:
+
+        except requests.RequestException as exc:
 
             logger.exception(
                 "Unexpected error while initiating STK Push"
             )
 
-            try:
-                error_response = response.json()
-            except Exception:
-                error_response = response.text
-
-            logger.error(
-                "Daraja Error Response: %s",
-                error_response
-            )
-
             return {
                 "success": False,
-                "error": error_response
+                "error": str(exc),
             }
 
 
         # Safely extract variables immediately after successful JSON parsing
-        response_code = str(response_data.get("ResponseCode", "-1")) # Default to "-1" if completely missing
-        checkout_id = response_data.get("CheckoutRequestID")
-        response_desc = response_data.get("ResponseDescription", "No description provided")
+        response_code = str(
+            response_data.get("ResponseCode", "-1")
+        )
+        checkout_id = response_data.get(
+            "CheckoutRequestID"
+        )
+        response_desc = response_data.get(
+            "ResponseDescription",
+            "No description provided"
+        )
 
         # Check if Safaricom accepted the request successfully
         if response_code == "0":
@@ -213,15 +188,23 @@ class MpesaService:
                 response_data
             )
 
-            # create the pending database record
+            # Create the pending database record
             stk_request = StkPushRequest.objects.create(
-                merchant_request_id=response_data.get("MerchantRequestID"),
-                checkout_request_id=response_data.get("CheckoutRequestID"),
-                account_reference=client.account_number,
-                phone_number=payment_phone,
+                merchant_request_id=response_data.get(
+                    "MerchantRequestID"
+                ),
+                checkout_request_id=response_data.get(
+                    "CheckoutRequestID"
+                ),
+                account_reference=account_reference,
+                phone_number=phone,
                 amount=amount,
-                response_code=response_data.get("ResponseCode"),
-                response_description=response_data.get("ResponseDescription"),
+                response_code=response_data.get(
+                    "ResponseCode"
+                ),
+                response_description=response_data.get(
+                    "ResponseDescription"
+                ),
                 raw_response=response_data,
                 status="pending"
             )
@@ -231,10 +214,11 @@ class MpesaService:
                 "response": response_data,
                 "stk_request": stk_request,
             }
+
         else:
-            # Safaricom hit back with an API level error code 
+            # Safaricom returned an API-level error
             logger.warning(
-                "STK Push rejected by Safaricom API | " 
+                "STK Push rejected by Safaricom API | "
                 "Code: %s | "
                 "Description: %s",
                 response_code,
@@ -242,10 +226,12 @@ class MpesaService:
             )
 
             stk_request = StkPushRequest.objects.create(
-                merchant_request_id=response_data.get("MerchantRequestID"),
+                merchant_request_id=response_data.get(
+                    "MerchantRequestID"
+                ),
                 checkout_request_id=checkout_id,
-                account_reference=client.account_number,
-                phone_number=payment_phone,
+                account_reference=account_reference,
+                phone_number=phone,
                 amount=amount,
                 response_code=response_code,
                 response_description=response_desc,
@@ -405,6 +391,10 @@ def process_payment_transaction(
                 "purchase_id": purchase.id,
             }
 
+        notification_result = send_hotspot_voucher_sms(
+            purchase
+        )
+
         mpesa_transaction.processing_status = "processed"
         mpesa_transaction.processed_at = timezone.now()
         mpesa_transaction.save(
@@ -420,6 +410,7 @@ def process_payment_transaction(
             "purchase_id": purchase.id,
             "voucher_id": purchase.voucher_id,
             "transaction_id": mpesa_transaction.id,
+            "notification": notification_result,
         }
 
     # ---------------------------------------------------------

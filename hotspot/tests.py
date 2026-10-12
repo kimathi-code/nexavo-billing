@@ -1,6 +1,9 @@
+from django.db import IntegrityError
 from datetime import timedelta
 from unittest.mock import patch
+from urllib import response
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 from io import StringIO
 from django.core.management import call_command
@@ -9,6 +12,7 @@ from clients.models import (
     Client,
     Payment,
     MpesaTransaction,
+    StkPushRequest,
 )
 
 from hotspot.models import (
@@ -17,9 +21,9 @@ from hotspot.models import (
     HotspotPurchase,
     HotspotSession,
     HotspotVoucher,
+    HotspotNotificationLog,
 )
 
-from hotspot.models import HotspotPlan, HotspotVoucher
 from hotspot.services.voucher_service import (
     VoucherActivationError,
     VoucherAccessError,
@@ -41,20 +45,17 @@ from hotspot.services.redemption_service import (
     redeem_voucher,
 )
 
-
-from hotspot.models import (
-    HotspotLocation,
-    HotspotPlan,
-    HotspotSession,
-    HotspotVoucher,
-)
-
 from hotspot.services.session_service import (
     SessionStartError,
     SessionUpdateError,
     start_session,
     record_session_usage,
     end_session,
+)
+
+from hotspot.services.hotspot_notification_service import (
+    HotspotNotificationValidationError,
+    send_hotspot_voucher_sms,
 )
 
 from services.mpesa_service import process_payment_transaction
@@ -1074,6 +1075,218 @@ class MpesaPaymentProcessingTests(TestCase):
             0,
         )
 
+    @patch(
+        "services.mpesa_service.send_hotspot_voucher_sms"
+    )
+    def test_hotspot_payment_success_confirms_purchase_and_sends_sms(
+        self,
+        mock_send_hotspot_voucher_sms,
+    ):
+        purchase = create_hotspot_purchase(
+            plan=self.plan,
+            payment_method="mpesa",
+            phone_number="+254700000007",
+        )
+
+        result = process_payment_transaction(
+            receipt_number="QWE123457",
+            account_reference=purchase.payment_reference,
+            phone_number=purchase.phone_number,
+            amount=purchase.amount,
+            payload={
+                "TransID": "QWE123457",
+                "BillRefNumber": purchase.payment_reference,
+                "MSISDN": purchase.phone_number,
+                "TransAmount": str(purchase.amount),
+            },
+        )
+
+        purchase.refresh_from_db()
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["payment_type"], "hotspot")
+
+        self.assertEqual(
+            purchase.status,
+            "paid",
+        )
+
+        self.assertIsNotNone(
+            purchase.voucher_id
+        )
+
+        mock_send_hotspot_voucher_sms.assert_called_once_with(
+            purchase
+        )
+
+    @patch(
+        "services.mpesa_service.send_hotspot_voucher_sms"
+    )
+    def test_hotspot_payment_wrong_amount_does_not_confirm_purchase(
+        self,
+        mock_send_hotspot_voucher_sms,
+    ):
+        purchase = create_hotspot_purchase(
+            plan=self.plan,
+            payment_method="mpesa",
+            phone_number="+254700000008",
+        )
+
+        result = process_payment_transaction(
+            receipt_number="QWE123458",
+            account_reference=purchase.payment_reference,
+            phone_number=purchase.phone_number,
+            amount=purchase.amount + 10,
+            payload={
+                "TransID": "QWE123458",
+                "BillRefNumber": purchase.payment_reference,
+                "MSISDN": purchase.phone_number,
+                "TransAmount": str(purchase.amount + 10),
+            },
+        )
+
+        purchase.refresh_from_db()
+
+        self.assertFalse(result["success"])
+
+        self.assertEqual(
+            purchase.status,
+            "pending",
+        )
+
+        self.assertIsNone(
+            purchase.voucher_id
+        )
+
+        mock_send_hotspot_voucher_sms.assert_not_called()
+
+
+    @patch(
+        "services.mpesa_service.send_hotspot_voucher_sms"
+    )
+    def test_hotspot_payment_remains_paid_when_sms_fails(
+        self,
+        mock_send_hotspot_voucher_sms,
+    ):
+        purchase = create_hotspot_purchase(
+            plan=self.plan,
+            payment_method="mpesa",
+            phone_number="+254700000009",
+        )
+
+        mock_send_hotspot_voucher_sms.return_value = {
+            "success": False,
+            "sent": False,
+            "skipped": False,
+            "message": "Voucher SMS could not be sent.",
+            "notification_log": None,
+        }
+
+        result = process_payment_transaction(
+            receipt_number="QWE123459",
+            account_reference=purchase.payment_reference,
+            phone_number=purchase.phone_number,
+            amount=purchase.amount,
+            payload={
+                "TransID": "QWE123459",
+                "BillRefNumber": purchase.payment_reference,
+                "MSISDN": purchase.phone_number,
+                "TransAmount": str(purchase.amount),
+            },
+        )
+
+        purchase.refresh_from_db()
+
+        self.assertTrue(result["success"])
+
+        self.assertEqual(
+            result["payment_type"],
+            "hotspot",
+        )
+
+        self.assertEqual(
+            purchase.status,
+            "paid",
+        )
+
+        self.assertIsNotNone(
+            purchase.voucher_id
+        )
+
+        mock_send_hotspot_voucher_sms.assert_called_once_with(
+            purchase
+        )
+
+    @patch(
+        "services.mpesa_service.send_hotspot_voucher_sms"
+    )
+    def test_repeated_hotspot_payment_does_not_create_second_voucher(
+        self,
+        mock_send_hotspot_voucher_sms,
+    ):
+        purchase = create_hotspot_purchase(
+            plan=self.plan,
+            payment_method="mpesa",
+            phone_number="+254700000010",
+        )
+
+        mock_send_hotspot_voucher_sms.return_value = {
+            "success": True,
+            "sent": True,
+            "skipped": False,
+            "message": "Voucher SMS sent successfully.",
+            "notification_log": None,
+        }
+
+        first_result = process_payment_transaction(
+            receipt_number="QWE123470",
+            account_reference=purchase.payment_reference,
+            phone_number=purchase.phone_number,
+            amount=purchase.amount,
+            payload={
+                "TransID": "QWE123470",
+                "BillRefNumber": purchase.payment_reference,
+                "MSISDN": purchase.phone_number,
+                "TransAmount": str(purchase.amount),
+            },
+        )
+
+        purchase.refresh_from_db()
+
+        first_voucher_id = purchase.voucher_id
+
+        self.assertTrue(first_result["success"])
+        self.assertIsNotNone(first_voucher_id)
+
+        mock_send_hotspot_voucher_sms.reset_mock()
+
+        second_result = process_payment_transaction(
+            receipt_number="QWE123456",
+            account_reference=purchase.payment_reference,
+            phone_number=purchase.phone_number,
+            amount=purchase.amount,
+            payload={
+                "TransID": "QWE123456",
+                "BillRefNumber": purchase.payment_reference,
+                "MSISDN": purchase.phone_number,
+                "TransAmount": str(purchase.amount),
+            },
+        )
+
+        purchase.refresh_from_db()
+
+        self.assertTrue(second_result["success"])
+
+        self.assertEqual(
+            purchase.status,
+            "paid",
+        )
+
+        self.assertEqual(
+            purchase.voucher_id,
+            first_voucher_id,
+        )
+
 class HotspotVoucherRedemptionTests(TestCase):
 
     def setUp(self):
@@ -1384,5 +1597,1019 @@ class HotspotSessionServiceTests(TestCase):
             0,
         )
 
+class HotspotPlansViewTests(TestCase):
+
+    def setUp(self):
+        self.active_plan = HotspotPlan.objects.create(
+            name="2 Hours",
+            price=10,
+            duration_minutes=120,
+            download_speed_kbps=5000,
+            upload_speed_kbps=2000,
+            simultaneous_devices=1,
+            active=True,
+        )
+
+        self.inactive_plan = HotspotPlan.objects.create(
+            name="Inactive Plan",
+            price=999,
+            duration_minutes=60,
+            download_speed_kbps=1000,
+            upload_speed_kbps=500,
+            simultaneous_devices=1,
+            active=False,
+        )
+
+    def test_plans_page_loads(self):
+        response = self.client.get(
+            reverse("hotspot:plans")
+        )
+
+        self.assertEqual(
+            response.status_code,
+            200,
+        )
+
+    def test_only_active_plans_are_displayed(self):
+        response = self.client.get(
+            reverse("hotspot:plans")
+        )
+
+        self.assertContains(
+            response,
+            "2 Hours",
+        )
+
+        self.assertNotContains(
+            response,
+            "Inactive Plan",
+        )
+
+    def test_plan_information_is_displayed(self):
+        response = self.client.get(
+            reverse("hotspot:plans")
+        )
+
+        self.assertContains(
+            response,
+            "KES",
+        )
+
+        self.assertContains(
+            response,
+            "10",
+        )
+
+        self.assertContains(
+            response,
+            "2 hours",
+        )
+
+        self.assertContains(
+            response,
+            "5000",
+        )
+
+        self.assertContains(
+            response,
+            "Kbps download",
+        )
+
+        self.assertContains(
+            response,
+            "2000",
+        )
+
+        self.assertContains(
+            response,
+            "Kbps upload",
+        )
+
+    def test_empty_plans_state(self):
+        HotspotPlan.objects.all().delete()
+
+        response = self.client.get(
+            reverse("hotspot:plans")
+        )
+
+        self.assertEqual(
+            response.status_code,
+            200,
+        )
+
+        self.assertContains(
+            response,
+            "Hotspot plans unavailable",
+        )
+
+class HotspotPurchaseViewTests(TestCase):
+
+    def setUp(self):
+        self.plan = HotspotPlan.objects.create(
+            name="2 Hours",
+            price=10,
+            duration_minutes=120,
+            download_speed_kbps=5000,
+            upload_speed_kbps=2000,
+            simultaneous_devices=1,
+            active=True,
+        )
+
+    def test_purchase_page_loads_for_active_plan(self):
+        response = self.client.get(
+            reverse(
+                "hotspot:purchase",
+                kwargs={"plan_id": self.plan.id},
+            )
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "2 Hours")
+        self.assertContains(response, "KES")
+        self.assertContains(response, "10")
+        self.assertContains(response, "2 hours")
+        self.assertContains(response, "10")
+
+    def test_inactive_plan_cannot_be_purchased(self):
+        self.plan.active = False
+        self.plan.save()
+
+        response = self.client.get(
+            reverse(
+                "hotspot:purchase",
+                kwargs={"plan_id": self.plan.id},
+            )
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_invalid_phone_does_not_create_purchase(self):
+        response = self.client.post(
+            reverse(
+                "hotspot:purchase",
+                kwargs={"plan_id": self.plan.id},
+            ),
+            {
+                "phone_number": "invalid",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            "Enter a valid Kenyan phone number.",
+        )
+        self.assertEqual(
+            HotspotPurchase.objects.count(),
+            0,
+        )
+
+    @patch("hotspot.views.MpesaService.initiate_stk_push")
+
+    def test_valid_phone_creates_pending_purchase(
+        self,
+        mock_stk_push,
+    ):
+        mock_stk_push.return_value = {
+            "success": True,
+            "stk_request": object(),
+        }
+
+        response = self.client.post(
+            reverse(
+                "hotspot:purchase",
+                kwargs={"plan_id": self.plan.id},
+            ),
+            {
+                "phone_number": "0712345678",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        purchase = HotspotPurchase.objects.get()
+
+        self.assertEqual(
+            purchase.plan,
+            self.plan,
+        )
+        self.assertEqual(
+            purchase.amount,
+            self.plan.price,
+        )
+        self.assertEqual(
+            purchase.payment_method,
+            "mpesa",
+        )
+        self.assertEqual(
+            purchase.status,
+            "pending",
+        )
+        self.assertEqual(
+            purchase.phone_number,
+            "254712345678",
+        )
+        self.assertTrue(
+            purchase.payment_reference.startswith("HS-")
+        )
+
+        self.assertContains(
+            response,
+            purchase.payment_reference,
+        )
+
+    def test_purchase_uses_selected_plan_price(self):
+        response = self.client.post(
+            reverse(
+                "hotspot:purchase",
+                kwargs={"plan_id": self.plan.id},
+            ),
+            {
+                "phone_number": "0712345678",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        purchase = HotspotPurchase.objects.get()
+
+        self.assertEqual(
+            purchase.amount,
+            10,
+        )
+    
+    @patch("hotspot.views.MpesaService.initiate_stk_push")
+
+    def test_valid_purchase_initiates_stk_push(
+        self,
+        mock_stk_push,
+    ):
+        stk_request = object()
+
+        mock_stk_push.return_value = {
+            "success": True,
+            "stk_request": stk_request,
+        }
+
+        response = self.client.post(
+            reverse(
+                "hotspot:purchase",
+                kwargs={"plan_id": self.plan.id},
+            ),
+            {
+                "phone_number": "0712345678",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        purchase = HotspotPurchase.objects.get(
+            phone_number="254712345678"
+        )
+
+        mock_stk_push.assert_called_once_with(
+            amount=purchase.amount,
+            phone_number=purchase.phone_number,
+            account_reference=purchase.payment_reference,
+            transaction_description="Nexavo Hotspot",
+        )
+
+        self.assertContains(
+            response,
+            "Complete Your Payment",
+        )
+        self.assertContains(
+            response,
+            "5678",
+        )
+        self.assertNotContains(
+            response,
+            "254712345678",
+        )
+
+    def test_payment_waiting_page_contains_status_endpoint(self):
+        with patch("hotspot.views.MpesaService.initiate_stk_push") as mock_stk_push:
+            mock_stk_push.return_value = {
+                "success": True,
+                "stk_request": object(),
+            }
+
+            response = self.client.post(
+                reverse(
+                    "hotspot:purchase",
+                    kwargs={"plan_id": self.plan.id},
+                ),
+                {
+                    "phone_number": "0712345678",
+                },
+            )
+
+        purchase = HotspotPurchase.objects.get(
+            phone_number="254712345678",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            "paymentStatusUrl",
+        )
+        self.assertContains(
+            response,
+            purchase.payment_reference,
+        )
 
 
+    def test_payment_waiting_page_contains_polling_logic(self):
+        with patch("hotspot.views.MpesaService.initiate_stk_push") as mock_stk_push:
+            mock_stk_push.return_value = {
+                "success": True,
+                "stk_request": object(),
+            }
+
+            response = self.client.post(
+                reverse(
+                    "hotspot:purchase",
+                    kwargs={"plan_id": self.plan.id},
+                ),
+                {
+                    "phone_number": "0712345678",
+                },
+            )
+
+        self.assertContains(response, "checkPaymentStatus")
+        self.assertContains(response, "setTimeout")
+        self.assertContains(response, "showPaymentComplete")
+        self.assertContains(response, "showPaymentFailed")
+        self.assertContains(response, "showPaymentCancelled")
+
+class HotspotPaymentStatusViewTests(TestCase):
+
+    def setUp(self):
+        self.plan = HotspotPlan.objects.create(
+            name="2 Hours",
+            price=10,
+            duration_minutes=120,
+            download_speed_kbps=5000,
+            upload_speed_kbps=2000,
+            simultaneous_devices=1,
+            active=True,
+        )
+
+        self.purchase = create_hotspot_purchase(
+            plan=self.plan,
+            payment_method="mpesa",
+            phone_number="254712345678",
+        )
+
+    def test_pending_purchase_returns_pending_status(self):
+        response = self.client.get(
+            reverse(
+                "hotspot:payment_status",
+                kwargs={
+                    "reference": self.purchase.payment_reference,
+                },
+            )
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "status": "pending",
+            },
+        )
+
+    def test_paid_purchase_returns_paid_status(self):
+        confirm_hotspot_purchase(
+            purchase=self.purchase,
+            transaction_reference="QSTATUS001",
+        )
+
+        response = self.client.get(
+            reverse(
+                "hotspot:payment_status",
+                kwargs={
+                    "reference": self.purchase.payment_reference,
+                },
+            )
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "status": "paid",
+            },
+        )
+
+    def test_unknown_reference_returns_404(self):
+        response = self.client.get(
+            reverse(
+                "hotspot:payment_status",
+                kwargs={
+                    "reference": "HS-UNKNOWN1",
+                },
+            )
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_failed_purchase_returns_failed_status(self):
+        self.purchase.status = "failed"
+        self.purchase.save(update_fields=["status"])
+
+        response = self.client.get(
+            reverse(
+                "hotspot:payment_status",
+                kwargs={
+                    "reference": self.purchase.payment_reference,
+                },
+            )
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["status"],
+            "failed",
+        )
+
+    def test_cancelled_purchase_returns_cancelled_status(self):
+        self.purchase.status = "cancelled"
+        self.purchase.save(update_fields=["status"])
+
+        response = self.client.get(
+            reverse(
+                "hotspot:payment_status",
+                kwargs={
+                    "reference": self.purchase.payment_reference,
+                },
+            )
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["status"],
+            "cancelled",
+        )
+
+
+class HotspotVoucherViewTests(TestCase):
+
+    def setUp(self):
+        self.plan = HotspotPlan.objects.create(
+            name="5 Hours",
+            price=20,
+            duration_minutes=300,
+            download_speed_kbps=5000,
+            upload_speed_kbps=2000,
+            simultaneous_devices=1,
+            active=True,
+        )
+
+        self.purchase = create_hotspot_purchase(
+            plan=self.plan,
+            payment_method="mpesa",
+            phone_number="254712345678",
+        )
+
+    def test_paid_purchase_displays_voucher(self):
+        confirmed_purchase = confirm_hotspot_purchase(
+            purchase=self.purchase,
+            transaction_reference="QVOUCHER001",
+        )
+
+        response = self.client.get(
+            reverse(
+                "hotspot:voucher",
+                kwargs={
+                    "reference": confirmed_purchase.payment_reference,
+                },
+            )
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            confirmed_purchase.voucher.code,
+        )
+        self.assertContains(
+            response,
+            confirmed_purchase.plan.name,
+        )
+        self.assertContains(
+            response,
+            "KES 20",
+        )
+
+    def test_pending_purchase_does_not_display_voucher(self):
+        response = self.client.get(
+            reverse(
+                "hotspot:voucher",
+                kwargs={
+                    "reference": self.purchase.payment_reference,
+                },
+            )
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertContains(
+            response,
+            "Voucher Not Available",
+            status_code=404,
+        )
+
+    def test_paid_purchase_without_voucher_does_not_display_voucher(self):
+        self.purchase.status = "paid"
+        self.purchase.save(update_fields=["status"])
+
+        response = self.client.get(
+            reverse(
+                "hotspot:voucher",
+                kwargs={
+                    "reference": self.purchase.payment_reference,
+                },
+            )
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertContains(
+            response,
+            "Voucher Not Available",
+            status_code=404,
+        )
+
+    def test_unknown_reference_returns_404(self):
+        response = self.client.get(
+            reverse(
+                "hotspot:voucher",
+                kwargs={
+                    "reference": "HS-UNKNOWN1",
+                },
+            )
+        )
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_voucher_page_contains_copy_button(self):
+        confirm_hotspot_purchase(
+            purchase=self.purchase,
+            transaction_reference="QVOUCHER002",
+        )
+
+        response = self.client.get(
+            reverse(
+                "hotspot:voucher",
+                kwargs={
+                    "reference": self.purchase.payment_reference,
+                },
+            )
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            "copy-voucher-button",
+        )
+        self.assertContains(
+            response,
+            "navigator.clipboard",
+        )
+
+
+class HotspotNotificationLogTests(TestCase):
+
+    def setUp(self):
+        self.plan = HotspotPlan.objects.create(
+            name="Test 2 Hours",
+            price=10,
+            duration_minutes=120,
+            download_speed_kbps=5000,
+            upload_speed_kbps=2000,
+            simultaneous_devices=1,
+        )
+
+        self.purchase = HotspotPurchase.objects.create(
+            plan=self.plan,
+            phone_number="254712345678",
+            amount=10,
+            payment_method="mpesa",
+            status="paid",
+        )
+
+    def test_notification_log_can_be_created(self):
+        log = HotspotNotificationLog.objects.create(
+            purchase=self.purchase,
+            notification_type="voucher_sms",
+            message="Your voucher is NXV-HS-TEST-1234.",
+            phone_number=self.purchase.phone_number,
+            delivery_status="sent",
+            gateway_message_id="AT-12345",
+            gateway_response="Success",
+        )
+
+        self.assertEqual(
+            log.purchase,
+            self.purchase,
+        )
+
+        self.assertEqual(
+            log.notification_type,
+            "voucher_sms",
+        )
+
+        self.assertEqual(
+            log.delivery_status,
+            "sent",
+        )
+
+        self.assertEqual(
+            log.phone_number,
+            "254712345678",
+        )
+
+    def test_notification_log_can_record_failed_delivery(self):
+        log = HotspotNotificationLog.objects.create(
+            purchase=self.purchase,
+            notification_type="voucher_sms",
+            message="Your voucher is NXV-HS-TEST-1234.",
+            phone_number=self.purchase.phone_number,
+            delivery_status="failed",
+            gateway_response="UserInBlacklist",
+        )
+
+        self.assertEqual(
+            log.delivery_status,
+            "failed",
+        )
+
+        self.assertEqual(
+            log.gateway_response,
+            "UserInBlacklist",
+        )
+
+    def test_notification_log_is_unique_per_purchase_and_type(self):
+        HotspotNotificationLog.objects.create(
+            purchase=self.purchase,
+            notification_type="voucher_sms",
+            message="Voucher message",
+            phone_number=self.purchase.phone_number,
+            delivery_status="sent",
+        )
+
+        with self.assertRaises(IntegrityError):
+            HotspotNotificationLog.objects.create(
+                purchase=self.purchase,
+                notification_type="voucher_sms",
+                message="Duplicate voucher message",
+                phone_number=self.purchase.phone_number,
+                delivery_status="sent",
+            )
+
+    def test_purchase_can_have_notification_logs(self):
+        HotspotNotificationLog.objects.create(
+            purchase=self.purchase,
+            notification_type="voucher_sms",
+            message="Voucher message",
+            phone_number=self.purchase.phone_number,
+            delivery_status="sent",
+        )
+
+        self.assertEqual(
+            self.purchase.notification_logs.count(),
+            1,
+        )
+
+class HotspotNotificationServiceTests(TestCase):
+
+    def setUp(self):
+        self.plan = HotspotPlan.objects.create(
+            name="5 Hours",
+            price=20,
+            duration_minutes=300,
+            download_speed_kbps=5000,
+            upload_speed_kbps=2000,
+            active=True,
+        )
+
+        self.purchase = HotspotPurchase.objects.create(
+            plan=self.plan,
+            amount=self.plan.price,
+            payment_method="mpesa",
+            phone_number="254712345678",
+            status="pending",
+        )
+
+    def _confirm_purchase(self):
+        return confirm_hotspot_purchase(
+            purchase=self.purchase,
+            transaction_reference="QWE123456",
+        )
+
+    @patch(
+        "hotspot.services.hotspot_notification_service.send_sms"
+    )
+
+    def test_paid_purchase_sends_sms(self, mock_send_sms):
+        purchase = self._confirm_purchase()
+
+        mock_send_sms.return_value = {
+            "success": True,
+            "status": "Success",
+            "message_id": "AT123456",
+            "response": {
+                "SMSMessageData": {
+                    "Recipients": [
+                        {
+                            "status": "Success",
+                            "messageId": "AT123456",
+                        }
+                    ]
+                }
+            },
+        }
+
+        result = send_hotspot_voucher_sms(purchase)
+
+        self.assertTrue(result["success"])
+        self.assertTrue(result["sent"])
+        self.assertFalse(result["skipped"])
+
+        mock_send_sms.assert_called_once()
+
+        call_kwargs = mock_send_sms.call_args.kwargs
+
+        self.assertEqual(
+            call_kwargs["phone_number"],
+            "254712345678",
+        )
+
+        self.assertEqual(
+            call_kwargs["sender_id"],
+            "NEXAVO",
+        )
+
+        self.assertIn(
+            purchase.voucher.code,
+            call_kwargs["message"],
+        )
+
+    @patch(
+        "hotspot.services.hotspot_notification_service.send_sms"
+    )
+
+    def test_sms_success_creates_notification_log(
+        self,
+        mock_send_sms,
+    ):
+        purchase = self._confirm_purchase()
+
+        mock_send_sms.return_value = {
+            "success": True,
+            "status": "Success",
+            "message_id": "AT123456",
+            "response": {"status": "success"},
+        }
+
+        result = send_hotspot_voucher_sms(purchase)
+
+        self.assertTrue(result["success"])
+
+        notification_log = HotspotNotificationLog.objects.get(
+            purchase=purchase,
+            notification_type="voucher_sms",
+        )
+
+        self.assertEqual(
+            notification_log.delivery_status,
+            "sent",
+        )
+
+        self.assertEqual(
+            notification_log.phone_number,
+            purchase.phone_number,
+        )
+
+        self.assertEqual(
+            notification_log.gateway_message_id,
+            "AT123456",
+        )
+
+        self.assertIsNotNone(
+            notification_log.sent_at
+        )
+
+        self.assertIn(
+            purchase.voucher.code,
+            notification_log.message,
+        )
+
+    @patch(
+        "hotspot.services.hotspot_notification_service.send_sms"
+    )
+
+    def test_sms_failure_creates_failed_log(
+        self,
+        mock_send_sms,
+    ):
+        purchase = self._confirm_purchase()
+
+        mock_send_sms.return_value = {
+            "success": False,
+            "status": "FAILED",
+            "message_id": None,
+            "error": "UserInBlacklist",
+        }
+
+        result = send_hotspot_voucher_sms(purchase)
+
+        self.assertFalse(result["success"])
+        self.assertFalse(result["sent"])
+        self.assertFalse(result["skipped"])
+
+        notification_log = HotspotNotificationLog.objects.get(
+            purchase=purchase,
+            notification_type="voucher_sms",
+        )
+
+        self.assertEqual(
+            notification_log.delivery_status,
+            "failed",
+        )
+
+        self.assertIsNone(
+            notification_log.sent_at
+        )
+
+        self.assertIn(
+            "UserInBlacklist",
+            notification_log.gateway_response,
+        )
+
+    @patch(
+        "hotspot.services.hotspot_notification_service.send_sms"
+    )
+
+    def test_failed_notification_can_be_retried(
+        self,
+        mock_send_sms,
+    ):
+        purchase = self._confirm_purchase()
+
+        mock_send_sms.return_value = {
+            "success": False,
+            "status": "FAILED",
+            "message_id": None,
+            "error": "Temporary gateway failure",
+        }
+
+        first_result = send_hotspot_voucher_sms(
+            purchase
+        )
+
+        self.assertFalse(first_result["success"])
+
+        notification_log = HotspotNotificationLog.objects.get(
+            purchase=purchase,
+            notification_type="voucher_sms",
+        )
+
+        self.assertEqual(
+            notification_log.delivery_status,
+            "failed",
+        )
+
+        mock_send_sms.reset_mock()
+
+        mock_send_sms.return_value = {
+            "success": True,
+            "status": "Success",
+            "message_id": "AT789012",
+            "response": {"status": "success"},
+        }
+
+        second_result = send_hotspot_voucher_sms(
+            purchase
+        )
+
+        self.assertTrue(second_result["success"])
+        self.assertTrue(second_result["sent"])
+        self.assertFalse(second_result["skipped"])
+
+        mock_send_sms.assert_called_once()
+
+        notification_log.refresh_from_db()
+
+        self.assertEqual(
+            notification_log.delivery_status,
+            "sent",
+        )
+
+        self.assertEqual(
+            notification_log.gateway_message_id,
+            "AT789012",
+        )
+
+        self.assertIsNotNone(
+            notification_log.sent_at
+        )
+
+        self.assertEqual(
+            HotspotNotificationLog.objects.filter(
+                purchase=purchase,
+                notification_type="voucher_sms",
+            ).count(),
+            1,
+        )
+
+    @patch(
+        "hotspot.services.hotspot_notification_service.send_sms"
+    )
+
+    def test_successful_notification_is_idempotent(
+        self,
+        mock_send_sms,
+    ):
+        purchase = self._confirm_purchase()
+
+        mock_send_sms.return_value = {
+            "success": True,
+            "status": "Success",
+            "message_id": "AT123456",
+            "response": {"status": "success"},
+        }
+
+        first_result = send_hotspot_voucher_sms(
+            purchase
+        )
+
+        self.assertTrue(first_result["success"])
+        self.assertTrue(first_result["sent"])
+
+        mock_send_sms.reset_mock()
+
+        second_result = send_hotspot_voucher_sms(
+            purchase
+        )
+
+        self.assertTrue(second_result["success"])
+        self.assertFalse(second_result["sent"])
+        self.assertTrue(second_result["skipped"])
+
+        mock_send_sms.assert_not_called()
+
+        self.assertEqual(
+            HotspotNotificationLog.objects.filter(
+                purchase=purchase,
+                notification_type="voucher_sms",
+            ).count(),
+            1,
+        )
+
+    def test_unpaid_purchase_rejected(self):
+        with self.assertRaises(
+            HotspotNotificationValidationError
+        ):
+            send_hotspot_voucher_sms(self.purchase)
+
+        self.assertEqual(
+            HotspotNotificationLog.objects.count(),
+            0,
+        )
+
+    def test_purchase_without_voucher_rejected(self):
+        self.purchase.status = "paid"
+        self.purchase.voucher = None
+        self.purchase.save(
+            update_fields=[
+                "status",
+                "voucher",
+            ]
+        )
+
+        with self.assertRaises(
+            HotspotNotificationValidationError
+        ):
+            send_hotspot_voucher_sms(self.purchase)
+
+        self.assertEqual(
+            HotspotNotificationLog.objects.count(),
+            0,
+        )
+
+    def test_purchase_without_phone_rejected(self):
+        purchase = self._confirm_purchase()
+
+        purchase.phone_number = None
+        purchase.save(
+            update_fields=["phone_number"]
+        )
+
+        with self.assertRaises(
+            HotspotNotificationValidationError
+        ):
+            send_hotspot_voucher_sms(purchase)
+
+        self.assertEqual(
+            HotspotNotificationLog.objects.count(),
+            0,
+        )

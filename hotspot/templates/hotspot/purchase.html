@@ -1,0 +1,167 @@
+{% extends "hotspot/base.html" %}
+
+{% block title %}Buy {{ plan.name }} | Nexavo Hotspot{% endblock %}
+
+{% block content %}
+
+<section class="hotspot-purchase-section py-5">
+    <div class="container">
+        <div class="row justify-content-center">
+
+            <div class="col-12 col-md-8 col-lg-6">
+
+                <div class="mb-4">
+                    <a
+                        href="{% url 'hotspot:plans' %}"
+                        class="text-decoration-none"
+                    >
+                        <i class="bi bi-arrow-left me-1"></i>
+                        Back to plans
+                    </a>
+                </div>
+
+                <div class="card hotspot-purchase-card">
+
+                    <div class="card-body p-4 p-md-5">
+
+                        <div class="text-center mb-4">
+
+                            <div class="hotspot-purchase-icon mb-3">
+                                <i class="bi bi-wifi"></i>
+                            </div>
+
+                            <p class="text-uppercase small fw-semibold mb-1">
+                                Selected plan
+                            </p>
+
+                            <h1 class="h3 fw-bold mb-2">
+                                {{ plan.name }}
+                            </h1>
+
+                            <div class="hotspot-purchase-price">
+                                <span class="small">KES</span>
+                                {{ plan.price|floatformat:"0" }}
+                            </div>
+
+                        </div>
+
+                        <div class="hotspot-purchase-summary mb-4">
+
+                            {% if plan.duration_minutes %}
+                                <div class="summary-item">
+                                    <i class="bi bi-clock me-2"></i>
+                                    <span>
+                                        {{ plan.display_duration }}
+                                    </span>
+                                </div>
+                            {% endif %}
+
+                            {% if plan.download_speed_kbps %}
+                                <div class="summary-item">
+                                    <i class="bi bi-download me-2"></i>
+                                    <span>
+                                        {{ plan.download_speed_kbps }} Kbps download
+                                    </span>
+                                </div>
+                            {% endif %}
+
+                            {% if plan.upload_speed_kbps %}
+                                <div class="summary-item">
+                                    <i class="bi bi-upload me-2"></i>
+                                    <span>
+                                        {{ plan.upload_speed_kbps }} Kbps upload
+                                    </span>
+                                </div>
+                            {% endif %}
+
+                            {% if plan.simultaneous_devices %}
+                                <div class="summary-item">
+                                    <i class="bi bi-phone me-2"></i>
+                                    <span>
+                                        {{ plan.simultaneous_devices }}
+                                        device{{ plan.simultaneous_devices|pluralize }}
+                                    </span>
+                                </div>
+                            {% endif %}
+
+                        </div>
+
+                        {% if form.non_field_errors %}
+                            <div class="alert alert-danger">
+                                {{ form.non_field_errors }}
+                            </div>
+                        {% endif %}
+
+                        {% if purchase %}
+                            <div class="alert alert-success">
+                                <div class="fw-semibold mb-1">
+                                    Purchase created
+                                </div>
+
+                                <div class="small">
+                                    Your payment reference is
+                                    <strong>
+                                        {{ purchase.payment_reference }}
+                                    </strong>
+                                </div>
+
+                                <div class="small mt-2">
+                                    Payment processing will be connected
+                                    in the next step.
+                                </div>
+                            </div>
+                        {% else %}
+
+                            <form method="post" novalidate>
+                                {% csrf_token %}
+
+                                <div class="mb-4">
+
+                                    <label
+                                        for="{{ form.phone_number.id_for_label }}"
+                                        class="form-label fw-semibold"
+                                    >
+                                        {{ form.phone_number.label }}
+                                    </label>
+
+                                    {{ form.phone_number }}
+
+                                    <div class="form-text">
+                                        Enter the M-Pesa number you want to
+                                        use for this purchase.
+                                    </div>
+
+                                    {% for error in form.phone_number.errors %}
+                                        <div class="text-danger small mt-1">
+                                            {{ error }}
+                                        </div>
+                                    {% endfor %}
+
+                                </div>
+
+                                <button
+                                    type="submit"
+                                    class="btn btn-primary btn-lg w-100"
+                                >
+                                    <i class="bi bi-phone me-1"></i>
+                                    Continue to Payment
+                                </button>
+
+                            </form>
+
+                        {% endif %}
+
+                    </div>
+                </div>
+
+                <p class="text-center text-muted small mt-4 mb-0">
+                    Secure M-Pesa payment through Nexavo.
+                </p>
+
+            </div>
+
+        </div>
+    </div>
+</section>
+
+{% endblock %}
