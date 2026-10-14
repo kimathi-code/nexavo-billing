@@ -6,7 +6,11 @@ from django.shortcuts import (
 
 from services.mpesa_service import MpesaService
 
-from .forms import HotspotPurchaseForm
+from .forms import (
+    HotspotPurchaseForm,
+    HotspotVoucherForm,
+)
+
 from .models import (
     HotspotPlan,
     HotspotPurchase,
@@ -15,6 +19,12 @@ from .models import (
 from .services.purchase_service import (
     create_hotspot_purchase,
     PurchaseServiceError,
+)
+
+from .services.device_handoff_service import (
+    DeviceHandoffError,
+    create_device_handoff_token,
+    verify_device_handoff_token,
 )
 
 def _format_duration(minutes):
@@ -160,6 +170,31 @@ def purchase_view(request, plan_id):
         },
     )
 
+def voucher_redeem_view(request):
+    if request.method == "POST":
+        form = HotspotVoucherForm(request.POST)
+
+        if form.is_valid():
+            voucher = form.voucher
+
+            return render(
+                request,
+                "hotspot/redeem_ready.html",
+                {
+                    "voucher": voucher,
+                },
+            )
+    else:
+        form = HotspotVoucherForm()
+
+    return render(
+        request,
+        "hotspot/redeem.html",
+        {
+            "form": form,
+        },
+    )
+
 def payment_status_view(request, reference):
     purchase = get_object_or_404(
         HotspotPurchase,
@@ -189,9 +224,73 @@ def voucher_view(request, reference):
             status=404,
         )
 
+    try:
+        device_handoff_token = create_device_handoff_token(
+            purchase
+        )
+    except DeviceHandoffError:
+        device_handoff_token = None
+
     return render(
         request,
         "hotspot/voucher.html",
+        {
+            "purchase": purchase,
+            "voucher": purchase.voucher,
+            "device_handoff_token": device_handoff_token,
+        },
+    )
+
+def device_handoff_view(request, token):
+    """
+    Handle the 'Use on this device' Hotspot handoff.
+
+    This stage verifies the signed purchase handoff but does not
+    activate the voucher because a normal browser request cannot
+    authoritatively provide the device MAC address.
+
+    Network-aware activation will be connected later through the
+    captive portal / MikroTik integration.
+    """
+    try:
+        payload = verify_device_handoff_token(token)
+    except DeviceHandoffError as exc:
+        return render(
+            request,
+            "hotspot/device_handoff_unavailable.html",
+            {
+                "message": str(exc),
+            },
+            status=400,
+        )
+
+    purchase = get_object_or_404(
+        HotspotPurchase.objects.select_related(
+            "plan",
+            "voucher",
+        ),
+        pk=payload["purchase_id"],
+    )
+
+    if (
+        purchase.status != "paid"
+        or not purchase.voucher
+    ):
+        return render(
+            request,
+            "hotspot/device_handoff_unavailable.html",
+            {
+                "message": (
+                    "This Hotspot purchase is not ready "
+                    "for device activation."
+                ),
+            },
+            status=400,
+        )
+
+    return render(
+        request,
+        "hotspot/device_handoff.html",
         {
             "purchase": purchase,
             "voucher": purchase.voucher,

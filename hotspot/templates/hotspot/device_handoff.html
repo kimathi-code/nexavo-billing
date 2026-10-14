@@ -1,0 +1,100 @@
+{% extends "hotspot/base.html" %}
+
+{% block title %}Use Hotspot on This Device | Nexavo{% endblock %}
+
+{% block content %}
+
+<div class="container py-4 py-md-5">
+
+    <div class="row justify-content-center">
+
+        <div class="col-12 col-md-7 col-lg-5">
+
+            <div class="hotspot-card">
+
+                <div class="text-center mb-4">
+
+                    <div class="payment-status-icon mb-3">
+                        <i class="bi bi-wifi"></i>
+                    </div>
+
+                    <h1 class="h3 fw-bold mb-2">
+                        Connect This Device
+                    </h1>
+
+                    <p class="text-muted mb-0">
+                        Your {{ purchase.plan.name }} voucher is ready.
+                    </p>
+
+                </div>
+
+
+                <div class="alert alert-info">
+
+                    <i class="bi bi-info-circle me-2"></i>
+
+                    Connect this device to a
+                    <strong>Nexavo Hotspot</strong> Wi-Fi network
+                    to continue.
+
+                </div>
+
+
+                <div class="text-center mb-4">
+
+                    <div class="mb-2 text-muted">
+                        Your plan
+                    </div>
+
+                    <h2 class="h4 mb-1">
+                        {{ purchase.plan.name }}
+                    </h2>
+
+                    <div class="text-muted">
+                        KES {{ purchase.amount|floatformat:0 }}
+                    </div>
+
+                </div>
+
+
+                <div class="d-grid gap-2">
+
+                    <button
+                        type="button"
+                        class="btn btn-hotspot btn-lg"
+                        disabled
+                    >
+                        <i class="bi bi-wifi me-2"></i>
+                        Waiting for Nexavo Wi-Fi
+                    </button>
+
+                    <a
+                        href="{% url 'hotspot:voucher' purchase.payment_reference %}"
+                        class="btn btn-outline-primary"
+                    >
+                        <i class="bi bi-ticket-perforated me-2"></i>
+                        View My Voucher
+                    </a>
+
+                </div>
+
+
+                <div class="alert alert-light mt-4 mb-0 text-center">
+
+                    <small>
+                        Once connected to Nexavo Wi-Fi, your device
+                        will be identified by the Hotspot network and
+                        your voucher can be activated automatically.
+                    </small>
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </div>
+
+</div>
+
+{% endblock %}

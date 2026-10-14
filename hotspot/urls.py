@@ -18,6 +18,11 @@ urlpatterns = [
         name="purchase",
     ),
     path(
+        "redeem/",
+        views.voucher_redeem_view,
+        name="redeem",
+    ),
+    path(
         "payment/<str:reference>/status/",
         views.payment_status_view,
         name="payment_status",
@@ -27,5 +32,9 @@ urlpatterns = [
         views.voucher_view,
         name="voucher",
     ),
-
+    path(
+        "use/<str:token>/",
+        views.device_handoff_view,
+        name="device_handoff",
+    ),
 ]

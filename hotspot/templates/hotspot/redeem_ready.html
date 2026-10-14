@@ -1,0 +1,58 @@
+{% extends "hotspot/base.html" %}
+
+{% block title %}Voucher Ready | Nexavo{% endblock %}
+
+{% block content %}
+<div class="container py-4 py-md-5">
+    <div class="row justify-content-center">
+        <div class="col-12 col-md-7 col-lg-5">
+
+            <div class="hotspot-card">
+
+                <div class="text-center mb-4">
+                    <div class="payment-status-icon mb-3">
+                        <i class="bi bi-check-circle"></i>
+                    </div>
+
+                    <h1 class="h3 fw-bold mb-2">
+                        Voucher Found
+                    </h1>
+
+                    <p class="text-muted mb-0">
+                        Your voucher is ready to be used.
+                    </p>
+                </div>
+
+                <div class="plan-summary mb-4">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="text-muted">Plan</span>
+                        <strong>{{ voucher.plan.name }}</strong>
+                    </div>
+
+                    <div class="d-flex justify-content-between align-items-center">
+                        <span class="text-muted">Status</span>
+                        <strong>{{ voucher.get_status_display }}</strong>
+                    </div>
+                </div>
+
+                <div class="alert alert-info">
+                    <i class="bi bi-wifi me-2"></i>
+                    Connect to Nexavo Hotspot Wi-Fi on the device
+                    you want to use, then continue to activate this
+                    voucher.
+                </div>
+
+                <a
+                    href="{% url 'hotspot:plans' %}"
+                    class="btn btn-outline-primary w-100"
+                >
+                    <i class="bi bi-wifi me-2"></i>
+                    Back to Hotspot
+                </a>
+
+            </div>
+
+        </div>
+    </div>
+</div>
+{% endblock %}

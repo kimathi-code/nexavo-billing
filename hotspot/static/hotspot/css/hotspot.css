@@ -367,3 +367,19 @@ body {
     border-radius: 0.75rem;
     background: #fff;
 }
+
+/* Voucher CTA */
+.voucher-cta {
+    margin-top: 2.5rem;
+    padding: 1.5rem 0 0.5rem;
+    text-align: center;
+}
+
+.voucher-cta-text {
+    margin-bottom: 0.75rem;
+    color: #6c757d;
+}
+
+.voucher-cta-button {
+    white-space: nowrap;
+}

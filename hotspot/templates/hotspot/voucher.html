@@ -69,6 +69,24 @@
                     </div>
                 </div>
 
+                {% if device_handoff_token %}
+                    <div class="d-grid mb-4">
+
+                        <a
+                            href="{% url 'hotspot:device_handoff' device_handoff_token %}"
+                            class="btn btn-hotspot btn-lg"
+                        >
+                            <i class="bi bi-lightning-charge-fill me-2"></i>
+                            Use on This Device
+                        </a>
+
+                    </div>
+
+                    <p class="text-center text-muted small mb-4">
+                        Connect to Nexavo Wi-Fi to use your voucher on this device.
+                    </p>
+
+                {% endif %}
                 <div
                     id="copy-message"
                     class="alert alert-success d-none text-center"

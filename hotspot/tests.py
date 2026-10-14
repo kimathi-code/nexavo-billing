@@ -1,9 +1,8 @@
 from django.db import IntegrityError
 from datetime import timedelta
 from unittest.mock import patch
-from urllib import response
-from django.test import TestCase
 from django.urls import reverse
+from django.test import TestCase
 from django.utils import timezone
 from io import StringIO
 from django.core.management import call_command
@@ -2612,4 +2611,238 @@ class HotspotNotificationServiceTests(TestCase):
         self.assertEqual(
             HotspotNotificationLog.objects.count(),
             0,
+        )
+
+class HotspotVoucherRedeemViewTests(TestCase):
+
+    def setUp(self):
+        self.plan = HotspotPlan.objects.create(
+            name="Redeem Test Plan",
+            price=20,
+            duration_minutes=300,
+            download_speed_kbps=5000,
+            upload_speed_kbps=2000,
+            simultaneous_devices=1,
+        )
+
+        self.voucher = generate_voucher(self.plan)
+
+    def test_redeem_page_loads(self):
+        response = self.client.get(
+            reverse("hotspot:redeem")
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            "Use Your Voucher",
+        )
+
+    def test_valid_generated_voucher_is_accepted(self):
+        response = self.client.post(
+            reverse("hotspot:redeem"),
+            {
+                "voucher_code": self.voucher.code.lower(),
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            "Voucher Found",
+        )
+
+        self.voucher.refresh_from_db()
+
+        self.assertEqual(
+            self.voucher.status,
+            "generated",
+        )
+
+        self.assertIsNone(
+            self.voucher.bound_mac,
+        )
+
+    def test_unknown_voucher_is_rejected(self):
+        response = self.client.post(
+            reverse("hotspot:redeem"),
+            {
+                "voucher_code": "NXV-HS-NOTFOUND",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            "We could not find a voucher with that code.",
+        )
+
+    def test_expired_voucher_is_rejected(self):
+        self.voucher.status = "expired"
+        self.voucher.activated_at = timezone.now() - timedelta(hours=3)
+        self.voucher.expires_at = timezone.now() - timedelta(hours=1)
+        self.voucher.bound_mac = "AA:BB:CC:DD:EE:FF"
+        self.voucher.save(
+            update_fields=[
+                "status",
+                "activated_at",
+                "expires_at",
+                "bound_mac",
+            ]
+        )
+
+        response = self.client.post(
+            reverse("hotspot:redeem"),
+            {
+                "voucher_code": self.voucher.code,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            "This voucher has expired.",
+        )
+
+    def test_redeem_does_not_activate_voucher(self):
+        response = self.client.post(
+            reverse("hotspot:redeem"),
+            {
+                "voucher_code": self.voucher.code,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        self.voucher.refresh_from_db()
+
+        self.assertEqual(
+            self.voucher.status,
+            "generated",
+        )
+        self.assertIsNone(
+            self.voucher.activated_at,
+        )
+        self.assertIsNone(
+            self.voucher.expires_at,
+        )
+        self.assertIsNone(
+            self.voucher.bound_mac,
+        )
+
+class HotspotDeviceHandoffTests(TestCase):
+
+    def setUp(self):
+        self.plan = HotspotPlan.objects.create(
+            name="Test 2 Hours",
+            price=10,
+            duration_minutes=120,
+            download_speed_kbps=5000,
+            upload_speed_kbps=2000,
+            simultaneous_devices=1,
+        )
+
+        purchase = create_hotspot_purchase(
+            plan=self.plan,
+            payment_method="mpesa",
+            phone_number="+254712345678",
+        )
+
+        self.purchase = confirm_hotspot_purchase(
+            purchase,
+            "TEST-MPESA-HANDOFF",
+        )
+
+    def test_paid_purchase_can_create_handoff_token(self):
+        from hotspot.services.device_handoff_service import (
+            create_device_handoff_token,
+        )
+
+        token = create_device_handoff_token(
+            self.purchase
+        )
+
+        self.assertTrue(token)
+
+    def test_handoff_view_loads_for_valid_token(self):
+        from hotspot.services.device_handoff_service import (
+            create_device_handoff_token,
+        )
+
+        token = create_device_handoff_token(
+            self.purchase
+        )
+
+        response = self.client.get(
+            reverse(
+                "hotspot:device_handoff",
+                kwargs={"token": token},
+            )
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        self.assertContains(
+            response,
+            "Connect This Device",
+        )
+
+    def test_handoff_does_not_activate_voucher(self):
+        from hotspot.services.device_handoff_service import (
+            create_device_handoff_token,
+        )
+
+        token = create_device_handoff_token(
+            self.purchase
+        )
+
+        self.client.get(
+            reverse(
+                "hotspot:device_handoff",
+                kwargs={"token": token},
+            )
+        )
+
+        self.purchase.voucher.refresh_from_db()
+
+        self.assertEqual(
+            self.purchase.voucher.status,
+            "generated",
+        )
+
+        self.assertIsNone(
+            self.purchase.voucher.bound_mac,
+        )
+
+    def test_invalid_handoff_token_is_rejected(self):
+        response = self.client.get(
+            reverse(
+                "hotspot:device_handoff",
+                kwargs={"token": "invalid-token"},
+            )
+        )
+
+        self.assertEqual(
+            response.status_code,
+            400,
+        )
+
+        self.assertContains(
+            response,
+            "invalid",
+            status_code=400,
+        )
+
+    def test_handoff_token_does_not_expose_voucher_code(self):
+        from hotspot.services.device_handoff_service import (
+            create_device_handoff_token,
+        )
+
+        token = create_device_handoff_token(
+            self.purchase
+        )
+
+        self.assertNotIn(
+            self.purchase.voucher.code,
+            token,
         )

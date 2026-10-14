@@ -33,6 +33,7 @@
 <section class="plans-section">
     <div class="container">
 
+
         {% if plans %}
 
             <div class="row g-4 justify-content-center">
@@ -59,7 +60,6 @@
 
                             </div>
 
-
                             <div class="plan-price">
                                 <span class="currency">KES</span>
                                 <span class="amount">
@@ -67,35 +67,25 @@
                                 </span>
                             </div>
 
-
                             <div class="plan-details">
 
                                 {% if plan.display_duration %}
                                     <div class="plan-detail">
                                         <i class="bi bi-hourglass-split"></i>
-
-                                        <span>
-                                            {{ plan.display_duration }}
-                                        </span>
+                                        <span>{{ plan.display_duration }}</span>
                                     </div>
                                 {% endif %}
-
 
                                 {% if plan.display_data_limit %}
                                     <div class="plan-detail">
                                         <i class="bi bi-database"></i>
-
-                                        <span>
-                                            {{ plan.display_data_limit }}
-                                        </span>
+                                        <span>{{ plan.display_data_limit }}</span>
                                     </div>
                                 {% endif %}
-
 
                                 {% if plan.download_speed_kbps %}
                                     <div class="plan-detail">
                                         <i class="bi bi-arrow-down-circle"></i>
-
                                         <span>
                                             {{ plan.download_speed_kbps|floatformat:0 }}
                                             Kbps download
@@ -103,11 +93,9 @@
                                     </div>
                                 {% endif %}
 
-
                                 {% if plan.upload_speed_kbps %}
                                     <div class="plan-detail">
                                         <i class="bi bi-arrow-up-circle"></i>
-
                                         <span>
                                             {{ plan.upload_speed_kbps|floatformat:0 }}
                                             Kbps upload
@@ -115,11 +103,9 @@
                                     </div>
                                 {% endif %}
 
-
                                 {% if plan.simultaneous_devices %}
                                     <div class="plan-detail">
                                         <i class="bi bi-devices"></i>
-
                                         <span>
                                             {{ plan.simultaneous_devices }}
                                             device{{ plan.simultaneous_devices|pluralize }}
@@ -128,7 +114,6 @@
                                 {% endif %}
 
                             </div>
-
 
                             <div class="mt-auto pt-4">
 
@@ -149,6 +134,25 @@
                 {% endfor %}
 
             </div>
+
+
+            <!-- Existing voucher CTA -->
+            <div class="voucher-cta text-center">
+
+                <p class="voucher-cta-text">
+                    Already purchased a voucher?
+                </p>
+
+                <a
+                    href="{% url 'hotspot:redeem' %}"
+                    class="btn btn-outline-primary voucher-cta-button"
+                >
+                    <i class="bi bi-ticket-perforated me-2"></i>
+                    Use My Voucher
+                </a>
+
+            </div>
+
 
         {% else %}
 
