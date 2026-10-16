@@ -25,6 +25,70 @@ class HotspotLocation(models.Model):
     def __str__(self):
         return self.name
 
+
+# Hotspot network device model
+class HotspotNetworkDevice(models.Model):
+    """
+    A trusted Nexavo network device that is allowed to communicate
+    with the Django Hotspot network-handoff endpoint.
+    """
+
+    identifier = models.CharField(
+        max_length=64,
+        unique=True,
+        help_text=(
+            "Stable identifier used to identify this network device "
+            "when authenticating with Nexavo Core."
+        ),
+    )
+
+    name = models.CharField(
+        max_length=150,
+        help_text="Human-readable name for this network device.",
+    )
+
+    location = models.ForeignKey(
+        HotspotLocation,
+        on_delete=models.PROTECT,
+        related_name="network_devices",
+    )
+
+    secret_hash = models.CharField(
+        max_length=128,
+        editable=False,
+        help_text="Hashed network authentication secret.",
+    )
+
+    active = models.BooleanField(
+        default=True,
+        help_text=(
+            "Inactive devices cannot authenticate with the "
+            "network handoff endpoint."
+        ),
+    )
+
+    last_seen_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True,
+    )
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "Hotspot Network Device"
+        verbose_name_plural = "Hotspot Network Devices"
+
+    def __str__(self):
+        return f"{self.name} ({self.identifier})"
+
 # Hotspot plan model
 # plan can be either "time" or "data".
 class HotspotPlan(models.Model):

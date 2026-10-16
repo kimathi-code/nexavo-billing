@@ -16,6 +16,7 @@ from clients.models import (
 
 from hotspot.models import (
     HotspotLocation,
+    HotspotNetworkDevice,
     HotspotPlan,
     HotspotPurchase,
     HotspotSession,
@@ -55,6 +56,13 @@ from hotspot.services.session_service import (
 from hotspot.services.hotspot_notification_service import (
     HotspotNotificationValidationError,
     send_hotspot_voucher_sms,
+)
+
+from hotspot.services.network_device_service import (
+    authenticate_network_device,
+    create_network_device,
+    generate_network_device_secret,
+    record_network_device_seen,
 )
 
 from services.mpesa_service import process_payment_transaction
@@ -2845,4 +2853,207 @@ class HotspotDeviceHandoffTests(TestCase):
         self.assertNotIn(
             self.purchase.voucher.code,
             token,
+        )
+
+
+class HotspotNetworkDeviceServiceTests(TestCase):
+    def setUp(self):
+        self.location = HotspotLocation.objects.create(
+            name="Nexavo CBD Hotspot",
+            description="Test Hotspot location",
+            address="CBD",
+        )
+
+        self.identifier = "hs01"
+
+        self.name = "NEXAVO-HOTSPOT-01"
+
+    def test_generate_network_device_secret(self):
+        credential = generate_network_device_secret(
+            self.identifier
+        )
+
+        self.assertTrue(
+            credential.startswith("nxd_hs01.")
+        )
+
+        secret = credential.split(".", 1)[1]
+
+        self.assertTrue(secret)
+
+        self.assertGreaterEqual(
+            len(secret),
+            40,
+        )
+
+    def test_generate_network_device_secret_normalizes_identifier(
+        self,
+    ):
+        credential = generate_network_device_secret(
+            "  HS01  "
+        )
+
+        self.assertTrue(
+            credential.startswith("nxd_hs01.")
+        )
+
+    def test_create_network_device(self):
+        device, credential = create_network_device(
+            identifier=self.identifier,
+            name=self.name,
+            location=self.location,
+        )
+
+        self.assertIsInstance(
+            device,
+            HotspotNetworkDevice,
+        )
+
+        self.assertEqual(
+            device.identifier,
+            "hs01",
+        )
+
+        self.assertEqual(
+            device.name,
+            self.name,
+        )
+
+        self.assertEqual(
+            device.location,
+            self.location,
+        )
+
+        self.assertTrue(
+            device.active,
+        )
+
+        self.assertTrue(
+            device.secret_hash,
+        )
+
+        self.assertNotEqual(
+            device.secret_hash,
+            credential,
+        )
+
+    def test_created_device_authenticates_with_generated_credential(
+        self,
+    ):
+        device, credential = create_network_device(
+            identifier=self.identifier,
+            name=self.name,
+            location=self.location,
+        )
+
+        authenticated = authenticate_network_device(
+            credential
+        )
+
+        self.assertIsNotNone(authenticated)
+
+        self.assertEqual(
+            authenticated.pk,
+            device.pk,
+        )
+
+    def test_wrong_secret_is_rejected(self):
+        device, credential = create_network_device(
+            identifier=self.identifier,
+            name=self.name,
+            location=self.location,
+        )
+
+        wrong_credential = (
+            f"nxd_{device.identifier}.wrong-secret"
+        )
+
+        authenticated = authenticate_network_device(
+            wrong_credential
+        )
+
+        self.assertIsNone(authenticated)
+
+    def test_unknown_device_identifier_is_rejected(self):
+        authenticated = authenticate_network_device(
+            "nxd_unknown.some-secret"
+        )
+
+        self.assertIsNone(authenticated)
+
+    def test_malformed_credential_is_rejected(self):
+        credentials = [
+            "",
+            "invalid",
+            "nxd_",
+            "nxd_hs01",
+            "nxd_hs01.",
+            "Bearer nxd_hs01.secret",
+        ]
+
+        for credential in credentials:
+            with self.subTest(credential=credential):
+                authenticated = authenticate_network_device(
+                    credential
+                )
+
+                self.assertIsNone(authenticated)
+
+    def test_inactive_device_cannot_authenticate(self):
+        device, credential = create_network_device(
+            identifier=self.identifier,
+            name=self.name,
+            location=self.location,
+        )
+
+        device.active = False
+        device.save(update_fields=["active"])
+
+        authenticated = authenticate_network_device(
+            credential
+        )
+
+        self.assertIsNone(authenticated)
+
+    def test_device_credentials_are_unique(self):
+        _, credential_one = create_network_device(
+            identifier="hs01",
+            name="NEXAVO-HOTSPOT-01",
+            location=self.location,
+        )
+
+        _, credential_two = create_network_device(
+            identifier="hs02",
+            name="NEXAVO-HOTSPOT-02",
+            location=self.location,
+        )
+
+        self.assertNotEqual(
+            credential_one,
+            credential_two,
+        )
+
+    def test_record_network_device_seen(self):
+        device, credential = create_network_device(
+            identifier=self.identifier,
+            name=self.name,
+            location=self.location,
+        )
+
+        self.assertIsNone(
+            device.last_seen_at,
+        )
+
+        updated = record_network_device_seen(
+            device
+        )
+
+        self.assertIsNotNone(
+            updated.last_seen_at,
+        )
+
+        device.refresh_from_db()
+
+        self.assertIsNotNone(
+            device.last_seen_at,
         )
