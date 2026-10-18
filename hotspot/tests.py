@@ -17,6 +17,7 @@ from clients.models import (
 from hotspot.models import (
     HotspotLocation,
     HotspotNetworkDevice,
+    HotspotDeviceHandoff,
     HotspotPlan,
     HotspotPurchase,
     HotspotSession,
@@ -2855,6 +2856,153 @@ class HotspotDeviceHandoffTests(TestCase):
             token,
         )
 
+
+    def test_create_device_handoff_creates_pending_record(self):
+        from hotspot.services.device_handoff_service import (
+            create_device_handoff,
+        )
+
+        handoff = create_device_handoff(
+            self.purchase
+        )
+
+        self.assertIsInstance(
+            handoff,
+            HotspotDeviceHandoff,
+        )
+
+        self.assertEqual(
+            handoff.purchase,
+            self.purchase,
+        )
+
+        self.assertEqual(
+            handoff.status,
+            HotspotDeviceHandoff.STATUS_PENDING,
+        )
+
+        self.assertIsNone(
+            handoff.network_device,
+        )
+
+        self.assertIsNone(
+            handoff.consumed_at,
+        )
+
+    def test_create_device_handoff_token_creates_persistent_handoff(
+        self,
+    ):
+        from hotspot.services.device_handoff_service import (
+            create_device_handoff_token,
+        )
+
+        token = create_device_handoff_token(
+            self.purchase
+        )
+
+        self.assertTrue(token)
+
+        self.assertEqual(
+            HotspotDeviceHandoff.objects.count(),
+            1,
+        )
+
+        handoff = HotspotDeviceHandoff.objects.get(
+            purchase=self.purchase
+        )
+
+        self.assertEqual(
+            handoff.status,
+            HotspotDeviceHandoff.STATUS_PENDING,
+        )
+
+    def test_handoff_token_contains_handoff_id(self):
+        from hotspot.services.device_handoff_service import (
+            create_device_handoff_token,
+            verify_device_handoff_token,
+        )
+
+        token = create_device_handoff_token(
+            self.purchase
+        )
+
+        payload = verify_device_handoff_token(
+            token
+        )
+
+        handoff = HotspotDeviceHandoff.objects.get(
+            purchase=self.purchase
+        )
+
+        self.assertEqual(
+            payload["handoff_id"],
+            str(handoff.handoff_id),
+        )
+
+        self.assertEqual(
+            payload["purchase_id"],
+            self.purchase.pk,
+        )
+
+        self.assertEqual(
+            payload["action"],
+            "use_on_device",
+        )
+
+    def test_handoff_can_be_associated_with_network_device(self):
+        from hotspot.services.device_handoff_service import (
+            create_device_handoff,
+        )
+        from hotspot.services.network_device_service import (
+            create_network_device,
+        )
+
+        location = HotspotLocation.objects.create(
+            name="Nexavo CBD Hotspot",
+            description="Test Hotspot location",
+            address="CBD",
+        )
+
+        network_device, credential = create_network_device(
+            identifier="hs01",
+            name="NEXAVO-HOTSPOT-01",
+            location=location,
+        )
+
+        handoff = create_device_handoff(
+            self.purchase
+        )
+
+        handoff.network_device = network_device
+        handoff.mac_address = "AA:BB:CC:DD:EE:FF"
+        handoff.ip_address = "10.50.255.100"
+        handoff.hotspot_server = "nexavo-hotspot-1"
+        handoff.interface_name = "bridge-hotspot"
+        handoff.vlan_id = "50"
+
+        handoff.save()
+
+        handoff.refresh_from_db()
+
+        self.assertEqual(
+            handoff.network_device,
+            network_device,
+        )
+
+        self.assertEqual(
+            handoff.mac_address,
+            "AA:BB:CC:DD:EE:FF",
+        )
+
+        self.assertEqual(
+            handoff.ip_address,
+            "10.50.255.100",
+        )
+
+        self.assertEqual(
+            handoff.hotspot_server,
+            "nexavo-hotspot-1",
+        )
 
 class HotspotNetworkDeviceServiceTests(TestCase):
     def setUp(self):

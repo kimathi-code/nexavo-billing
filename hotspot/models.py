@@ -1,8 +1,14 @@
 import re
+import uuid
 import secrets
 import string
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, models, transaction
+
+from django.db import (
+    IntegrityError,
+    models,
+    transaction,
+)
 
 
 # Hotspot location model
@@ -88,6 +94,98 @@ class HotspotNetworkDevice(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.identifier})"
+
+
+class HotspotDeviceHandoff(models.Model):
+    """
+    Persistent state for a customer's Hotspot
+    'Use on This Device' handoff.
+
+    The network device is unknown when the handoff
+    is first created and is assigned later when the
+    trusted MikroTik identifies the connecting device.
+    """
+
+    STATUS_PENDING = "pending"
+    STATUS_CONSUMED = "consumed"
+
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Pending"),
+        (STATUS_CONSUMED, "Consumed"),
+    ]
+
+    handoff_id = models.UUIDField(
+        default=uuid.uuid4,
+        unique=True,
+        editable=False,
+    )
+
+    purchase = models.ForeignKey(
+        "HotspotPurchase",
+        on_delete=models.PROTECT,
+        related_name="device_handoffs",
+    )
+
+    network_device = models.ForeignKey(
+        "HotspotNetworkDevice",
+        on_delete=models.PROTECT,
+        related_name="device_handoffs",
+        null=True,
+        blank=True,
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default=STATUS_PENDING,
+    )
+
+    mac_address = models.CharField(
+        max_length=17,
+        blank=True,
+    )
+
+    ip_address = models.GenericIPAddressField(
+        null=True,
+        blank=True,
+    )
+
+    hotspot_server = models.CharField(
+        max_length=100,
+        blank=True,
+    )
+
+    interface_name = models.CharField(
+        max_length=100,
+        blank=True,
+    )
+
+    vlan_id = models.CharField(
+        max_length=50,
+        blank=True,
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+    )
+
+    consumed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Hotspot Device Handoff"
+        verbose_name_plural = "Hotspot Device Handoffs"
+
+    def __str__(self):
+        return (
+            f"{self.handoff_id} - "
+            f"{self.purchase.payment_reference} - "
+            f"{self.status}"
+        )
+
 
 # Hotspot plan model
 # plan can be either "time" or "data".

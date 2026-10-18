@@ -1,5 +1,10 @@
 from django.core import signing
 
+from hotspot.models import (
+    HotspotDeviceHandoff,
+    HotspotPurchase,
+)
+
 
 class DeviceHandoffError(Exception):
     """Base exception for Hotspot device handoff errors."""
@@ -9,17 +14,16 @@ HANDOFF_SALT = "hotspot.device-use"
 HANDOFF_MAX_AGE = 300  # 5 minutes
 
 
-def create_device_handoff_token(purchase):
+def create_device_handoff(purchase):
     """
-    Create a short-lived signed token for the
-    'Use on this device' Hotspot flow.
+    Create a persistent pending device handoff for a paid purchase.
 
-    The token identifies the purchase but does not
-    contain or expose the voucher code.
+    Returns:
+        HotspotDeviceHandoff
     """
-    if not purchase:
-        raise DeviceHandoffError(
-            "A purchase is required."
+    if not isinstance(purchase, HotspotPurchase):
+        raise TypeError(
+            "purchase must be a HotspotPurchase instance."
         )
 
     if purchase.status != "paid":
@@ -32,7 +36,26 @@ def create_device_handoff_token(purchase):
             "The purchase does not have a voucher."
         )
 
+    return HotspotDeviceHandoff.objects.create(
+        purchase=purchase,
+        status=HotspotDeviceHandoff.STATUS_PENDING,
+    )
+
+
+def create_device_handoff_token(purchase):
+    """
+    Create a short-lived signed token for the
+    'Use on this device' Hotspot flow.
+
+    A persistent handoff record is created first.
+
+    The token identifies the handoff and purchase
+    but does not contain or expose the voucher code.
+    """
+    handoff = create_device_handoff(purchase)
+
     payload = {
+        "handoff_id": str(handoff.handoff_id),
         "purchase_id": purchase.pk,
         "action": "use_on_device",
     }
@@ -79,7 +102,13 @@ def verify_device_handoff_token(token):
             "Invalid device handoff action."
         )
 
+    handoff_id = payload.get("handoff_id")
     purchase_id = payload.get("purchase_id")
+
+    if not handoff_id:
+        raise DeviceHandoffError(
+            "Invalid device handoff payload."
+        )
 
     if not purchase_id:
         raise DeviceHandoffError(
