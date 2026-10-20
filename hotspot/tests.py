@@ -1,3 +1,4 @@
+import json
 from django.db import IntegrityError
 from datetime import timedelta
 from unittest.mock import patch
@@ -64,6 +65,10 @@ from hotspot.services.network_device_service import (
     create_network_device,
     generate_network_device_secret,
     record_network_device_seen,
+)
+
+from hotspot.services.device_handoff_service import (
+    create_device_handoff_token,
 )
 
 from services.mpesa_service import process_payment_transaction
@@ -3204,4 +3209,243 @@ class HotspotNetworkDeviceServiceTests(TestCase):
 
         self.assertIsNotNone(
             device.last_seen_at,
+        )
+
+
+class HotspotNetworkHandoffEndpointTests(TestCase):
+    def setUp(self):
+        self.plan = HotspotPlan.objects.create(
+            name="Test 2 Hours",
+            price=10,
+            duration_minutes=120,
+            download_speed_kbps=5000,
+            upload_speed_kbps=2000,
+            simultaneous_devices=1,
+        )
+
+        self.location = HotspotLocation.objects.create(
+            name="Nexavo CBD Hotspot",
+            description="Test Hotspot location",
+            address="CBD",
+        )
+
+        self.network_device, self.credential = (
+            create_network_device(
+                identifier="hs01",
+                name="NEXAVO-HOTSPOT-01",
+                location=self.location,
+            )
+        )
+
+        purchase = create_hotspot_purchase(
+            plan=self.plan,
+            payment_method="mpesa",
+            phone_number="+254712345678",
+        )
+
+        self.purchase = confirm_hotspot_purchase(
+            purchase,
+            "TEST-MPESA-NETWORK-HANDOFF",
+        )
+
+        self.token = create_device_handoff_token(
+            self.purchase
+        )
+
+        self.authorization_header = (
+            f"Bearer {self.credential}"
+        )
+
+        self.url = reverse("hotspot:network_handoff")
+
+        self.payload = {
+            "handoff_token": self.token,
+            "mac_address": "AA:BB:CC:DD:EE:FF",
+            "ip_address": "10.50.255.100",
+            "hotspot_server": "nexavo-hotspot-1",
+            "interface_name": "bridge-hotspot",
+            "vlan_id": "50",
+            "username": "NXV-HS-TEST",
+        }
+
+    def test_successful_network_handoff_activates_voucher(
+        self,
+    ):
+        from hotspot.services.network_handoff_service import (
+            process_network_handoff,
+        )
+
+        result = process_network_handoff(
+            authorization_header=self.authorization_header,
+            handoff_token=self.token,
+            mac_address="AA:BB:CC:DD:EE:FF",
+            ip_address="10.50.255.100",
+            hotspot_server="nexavo-hotspot-1",
+            interface_name="bridge-hotspot",
+            vlan_id="50",
+        )
+
+        self.assertEqual(
+            result["voucher"].status,
+            "active",
+        )
+
+        self.assertEqual(
+            result["voucher"].bound_mac,
+            "AA:BB:CC:DD:EE:FF",
+        )
+
+        self.assertEqual(
+            result["session"].mac_address,
+            "AA:BB:CC:DD:EE:FF",
+        )
+
+        self.assertEqual(
+            result["session"].ip_address,
+            "10.50.255.100",
+        )
+
+        self.assertEqual(
+            result["session"].location,
+            self.location,
+        )
+
+        handoff = HotspotDeviceHandoff.objects.get(
+            pk=result["handoff"].pk
+        )
+
+        self.assertEqual(
+            handoff.status,
+            HotspotDeviceHandoff.STATUS_CONSUMED,
+        )
+
+        self.assertEqual(
+            handoff.network_device,
+            self.network_device,
+        )
+
+        self.assertEqual(
+            handoff.mac_address,
+            "AA:BB:CC:DD:EE:FF",
+        )
+
+        self.assertIsNotNone(
+            handoff.consumed_at
+        )
+
+    def test_missing_authorization_is_rejected(self):
+        response = self.client.post(
+            self.url,
+            data=json.dumps(self.payload),
+            content_type="application/json",
+        )
+
+        self.assertEqual(
+            response.status_code,
+            401,
+        )
+
+        self.assertEqual(
+            response.json()["error"],
+            "Network device authorization is required.",
+        )
+    def test_invalid_network_device_credential_is_rejected(
+        self,
+    ):
+        from hotspot.services.network_handoff_service import (
+            NetworkHandoffAuthenticationError,
+            process_network_handoff,
+        )
+
+        with self.assertRaises(
+            NetworkHandoffAuthenticationError
+        ):
+            process_network_handoff(
+                authorization_header="Bearer nxd_hs01.invalid",
+                handoff_token=self.token,
+                mac_address="AA:BB:CC:DD:EE:FF",
+            )
+
+    def test_missing_mac_is_rejected(self):
+        from hotspot.services.network_handoff_service import (
+            NetworkHandoffValidationError,
+            process_network_handoff,
+        )
+
+        with self.assertRaises(
+            NetworkHandoffValidationError
+        ):
+            process_network_handoff(
+                authorization_header=self.authorization_header,
+                handoff_token=self.token,
+                mac_address=None,
+            )
+
+    def test_handoff_cannot_be_consumed_twice(self):
+        from hotspot.services.network_handoff_service import (
+            NetworkHandoffValidationError,
+            process_network_handoff,
+        )
+
+        process_network_handoff(
+            authorization_header=self.authorization_header,
+            handoff_token=self.token,
+            mac_address="AA:BB:CC:DD:EE:FF",
+            ip_address="10.50.255.100",
+        )
+
+        with self.assertRaises(
+            NetworkHandoffValidationError
+        ):
+            process_network_handoff(
+                authorization_header=self.authorization_header,
+                handoff_token=self.token,
+                mac_address="AA:BB:CC:DD:EE:FF",
+                ip_address="10.50.255.100",
+            )
+
+    def test_network_device_location_is_used_for_session(
+        self,
+    ):
+        from hotspot.services.network_handoff_service import (
+            process_network_handoff,
+        )
+
+        result = process_network_handoff(
+            authorization_header=self.authorization_header,
+            handoff_token=self.token,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        self.assertEqual(
+            result["session"].location_id,
+            self.network_device.location_id,
+        )
+
+    def test_invalid_handoff_token_does_not_activate_voucher(
+        self,
+    ):
+        from hotspot.services.network_handoff_service import (
+            NetworkHandoffValidationError,
+            process_network_handoff,
+        )
+
+        with self.assertRaises(
+            NetworkHandoffValidationError
+        ):
+            process_network_handoff(
+                authorization_header=self.authorization_header,
+                handoff_token="invalid-token",
+                mac_address="AA:BB:CC:DD:EE:FF",
+            )
+
+        self.purchase.voucher.refresh_from_db()
+
+        self.assertEqual(
+            self.purchase.voucher.status,
+            "generated",
+        )
+
+        self.assertIsNone(
+            self.purchase.voucher.bound_mac,
         )

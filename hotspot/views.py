@@ -1,4 +1,7 @@
+import json
 from django.http import JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+
 from django.shortcuts import (
     render,
     get_object_or_404,
@@ -25,6 +28,12 @@ from .services.device_handoff_service import (
     DeviceHandoffError,
     create_device_handoff_token,
     verify_device_handoff_token,
+)
+
+from .services.network_handoff_service import (
+    NetworkHandoffAuthenticationError,
+    NetworkHandoffValidationError,
+    process_network_handoff,
 )
 
 def _format_duration(minutes):
@@ -295,4 +304,116 @@ def device_handoff_view(request, token):
             "purchase": purchase,
             "voucher": purchase.voucher,
         },
+    )
+
+@csrf_exempt
+def network_handoff_view(request):
+    """
+    Receive an authenticated Hotspot network handoff from
+    a trusted Nexavo network device.
+    """
+    if request.method != "POST":
+        return JsonResponse(
+            {
+                "success": False,
+                "error": "POST requests are required.",
+            },
+            status=405,
+        )
+
+    if not request.content_type.startswith("application/json"):
+        return JsonResponse(
+            {
+                "success": False,
+                "error": "Content-Type must be application/json.",
+            },
+            status=400,
+        )
+
+    try:
+        payload = json.loads(request.body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse(
+            {
+                "success": False,
+                "error": "Request body must contain valid JSON.",
+            },
+            status=400,
+        )
+
+    if not isinstance(payload, dict):
+        return JsonResponse(
+            {
+                "success": False,
+                "error": "JSON request body must be an object.",
+            },
+            status=400,
+        )
+
+    handoff_token = payload.get("handoff_token")
+    mac_address = payload.get("mac_address")
+
+    if not handoff_token:
+        return JsonResponse(
+            {
+                "success": False,
+                "error": "Handoff token is required.",
+            },
+            status=400,
+        )
+
+    if not mac_address:
+        return JsonResponse(
+            {
+                "success": False,
+                "error": "MAC address is required.",
+            },
+            status=400,
+        )
+
+    try:
+        result = process_network_handoff(
+            authorization_header=request.META.get(
+                "HTTP_AUTHORIZATION"
+            ),
+            handoff_token=handoff_token,
+            mac_address=mac_address,
+            ip_address=payload.get("ip_address"),
+            hotspot_server=payload.get("hotspot_server", ""),
+            interface_name=payload.get("interface_name", ""),
+            vlan_id=payload.get("vlan_id", ""),
+            username=payload.get("username"),
+        )
+
+    except NetworkHandoffAuthenticationError as exc:
+        return JsonResponse(
+            {
+                "success": False,
+                "error": str(exc),
+            },
+            status=401,
+        )
+
+    except NetworkHandoffValidationError as exc:
+        return JsonResponse(
+            {
+                "success": False,
+                "error": str(exc),
+            },
+            status=400,
+        )
+
+    return JsonResponse(
+        {
+            "success": True,
+            "status": "connected",
+            "handoff_id": str(
+                result["handoff"].handoff_id
+            ),
+            "session_id": result["session"].pk,
+            "voucher_status": result["voucher"].status,
+            "network_device": result["network_device"].identifier,
+            "location": result["network_device"].location.name,
+        },
+        status=200,
     )

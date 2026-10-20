@@ -37,4 +37,9 @@ urlpatterns = [
         views.device_handoff_view,
         name="device_handoff",
     ),
+    path(
+        "network/handoff/",
+        views.network_handoff_view,
+        name="network_handoff",
+    ),
 ]
