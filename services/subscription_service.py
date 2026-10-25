@@ -1,8 +1,9 @@
 import logging
 from datetime import timedelta
+from decimal import Decimal
+
 from django.db import transaction
 from django.utils import timezone
-from decimal import Decimal
 
 from clients.models import (
     Client,
@@ -83,6 +84,40 @@ def activate_subscription_connection(client: Client) -> bool:
                 logger.error("Error disconnecting MikroTik API connection: %s", e)
 
 
+def _activate_client_connection(client: Client) -> bool:
+    """
+    Activate a client's network connection and log the result.
+
+    This helper centralizes activation handling used by
+    subscription renewal and extension workflows.
+
+    Returns:
+        bool: True if activation succeeds, False otherwise.
+    """
+    try:
+        activation_success = activate_subscription_connection(client)
+
+        if not activation_success:
+            logger.error(
+                "Connection activation failed for account %s.",
+                client.account_number,
+            )
+            return False
+
+        logger.info(
+            "Connection activation succeeded for account %s.",
+            client.account_number,
+        )
+        return True
+
+    except Exception:
+        logger.exception(
+            "Unhandled exception during connection activation "
+            "for account %s.",
+            client.account_number,
+        )
+        return False
+
 @transaction.atomic
 def renew_subscription(
     subscription: Subscription,
@@ -92,7 +127,7 @@ def renew_subscription(
     locked_subscription = (
         Subscription.objects
         .select_for_update()
-        .select_related("package", "client")
+        .select_related("client")
         .get(pk=subscription.pk)
     )
 
@@ -141,39 +176,9 @@ def renew_subscription(
 
     client = locked_subscription.client
 
-    def _activate_after_renewal():
-        try:
-            activation_success = (
-                activate_subscription_connection(client)
-            )
-
-            if not activation_success:
-
-                logger.error(
-                    "MikroTik activation returned failure "
-                    "for account %s.",
-                    client.account_number,
-                )
-
-                # Future fallback/retry task can go here.
-
-            else:
-
-                logger.info(
-                    "MikroTik activation succeeded "
-                    "for account %s.",
-                    client.account_number,
-                )
-
-        except Exception:
-
-            logger.exception(
-                "Unhandled exception during MikroTik "
-                "activation for account %s.",
-                client.account_number,
-            )
-
-    transaction.on_commit(_activate_after_renewal)
+    transaction.on_commit(
+        lambda: _activate_client_connection(client)
+    )
 
     return locked_subscription
 
@@ -296,22 +301,17 @@ def extend_subscription(
     # The database transaction has now committed.
     # MikroTik is deliberately handled outside
     # the transaction because it is an external system.
-    activation_success = (
-        activate_subscription_connection(
-            locked_subscription.client
-        )
+    activation_success = _activate_client_connection(
+        locked_subscription.client
     )
 
     if not activation_success:
-
         logger.error(
             "Subscription extended for account %s, "
-            "but MikroTik activation failed.",
+            "but connection activation failed.",
             locked_subscription.client.account_number,
         )
-
     else:
-
         logger.info(
             "Subscription extended for account %s | "
             "Previous expiry: %s | "

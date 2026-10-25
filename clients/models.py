@@ -93,6 +93,12 @@ class Package(models.Model):
     def __str__(self):
         return f"{self.name} - {self.speed}"
 
+
+class ConnectionMode(models.TextChoices):
+    PPPOE = "pppoe", "PPPoE"
+    IPOE = "ipoe", "IPoE"
+    STATIC = "static", "Static"
+
 #SUBSCRIPTION MODEL
 class Subscription(models.Model):
     client = models.ForeignKey(Client, on_delete=models.CASCADE)
@@ -102,6 +108,12 @@ class Subscription(models.Model):
         on_delete=models.CASCADE,
         null=True,
         blank=True
+    )
+
+    connection_mode = models.CharField(
+        max_length=20,
+        choices=ConnectionMode.choices,
+        default=ConnectionMode.PPPOE,
     )
 
     amount = models.DecimalField(max_digits=8, decimal_places=2)

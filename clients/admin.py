@@ -34,7 +34,27 @@ class ClientAdmin(admin.ModelAdmin):
 
 admin.site.register(Package)
 
-admin.site.register(Subscription)
+@admin.register(Subscription)
+class SubscriptionAdmin(admin.ModelAdmin):
+    list_display = (
+        'client',
+        'package',
+        'connection_mode',
+        'amount',
+        'start_date',
+        'end_date',
+        'status',
+    )
+
+    list_filter = (
+        'connection_mode',
+        'status',
+    )
+
+    search_fields = (
+        'client__name',
+        'client__account_number',
+    )
 
 @admin.register(StkPushRequest)
 class StkPushRequestAdmin(admin.ModelAdmin):

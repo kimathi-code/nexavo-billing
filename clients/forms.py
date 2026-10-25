@@ -13,7 +13,7 @@ class SubscriptionForm(forms.ModelForm):
 
     class Meta:
         model = Subscription
-        fields = ['client', 'package']
+        fields = ['client', 'package', 'connection_mode']
 
 
 class PaymentForm(forms.ModelForm):
