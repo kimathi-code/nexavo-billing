@@ -99,6 +99,251 @@ class ConnectionMode(models.TextChoices):
     IPOE = "ipoe", "IPoE"
     STATIC = "static", "Static"
 
+class ConnectionProvisioningStatus(models.TextChoices):
+    PENDING = "pending", "Pending"
+    PROVISIONED = "provisioned", "Provisioned"
+    ERROR = "error", "Error"
+
+
+class ConnectionIdentityType(models.TextChoices):
+    PPPOE_USERNAME = (
+        "pppoe_username",
+        "PPPoE Username",
+    )
+    MAC_ADDRESS = (
+        "mac_address",
+        "MAC Address",
+    )
+    DHCP_CLIENT_ID = (
+        "dhcp_client_id",
+        "DHCP Client ID",
+    )
+    OPTION_82 = (
+        "option82",
+        "DHCP Option 82",
+    )
+    STATIC_IP = (
+        "static_ip",
+        "Static IP",
+    )
+
+
+class Connection(models.Model):
+    subscription = models.OneToOneField(
+        "Subscription",
+        on_delete=models.CASCADE,
+        related_name="connection",
+    )
+
+    provisioning_status = models.CharField(
+        max_length=20,
+        choices=ConnectionProvisioningStatus.choices,
+        default=ConnectionProvisioningStatus.PENDING,
+    )
+
+    provisioning_error = models.TextField(
+        blank=True,
+        default="",
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True,
+    )
+
+    def __str__(self):
+        return (
+            f"{self.subscription.client.account_number} - "
+            f"{self.subscription.get_connection_mode_display()}"
+        )
+
+
+class ConnectionIdentity(models.Model):
+    connection = models.OneToOneField(
+        Connection,
+        on_delete=models.CASCADE,
+        related_name="identity",
+    )
+
+    identity_type = models.CharField(
+        max_length=30,
+        choices=ConnectionIdentityType.choices,
+    )
+
+    username = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+    )
+
+    mac_address = models.CharField(
+        max_length=17,
+        blank=True,
+        default="",
+    )
+
+    ip_address = models.GenericIPAddressField(
+        blank=True,
+        null=True,
+    )
+
+    dhcp_client_id = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+    )
+
+    circuit_id = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+    )
+
+    remote_id = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+    )
+
+    attributes = models.JSONField(
+        default=dict,
+        blank=True,
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True,
+    )
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        import re
+
+        errors = {}
+
+        connection_mode = (
+            self.connection.subscription.connection_mode
+        )
+
+        # -------------------------------------------------
+        # Normalize and validate MAC address
+        # -------------------------------------------------
+        if self.mac_address:
+            normalized_mac = re.sub(
+                r"[^0-9A-Fa-f]",
+                "",
+                self.mac_address,
+            )
+
+            if len(normalized_mac) != 12:
+                errors["mac_address"] = (
+                    "MAC address must contain exactly 12 "
+                    "hexadecimal characters."
+                )
+            elif not re.fullmatch(
+                r"[0-9A-Fa-f]{12}",
+                normalized_mac,
+            ):
+                errors["mac_address"] = (
+                    "Invalid MAC address."
+                )
+            else:
+                normalized_mac = normalized_mac.upper()
+                self.mac_address = ":".join(
+                    normalized_mac[i:i + 2]
+                    for i in range(0, 12, 2)
+                )
+
+        # -------------------------------------------------
+        # Validate identity against connection mode
+        # -------------------------------------------------
+        if connection_mode == ConnectionMode.PPPOE:
+            if self.identity_type != (
+                ConnectionIdentityType.PPPOE_USERNAME
+            ):
+                errors["identity_type"] = (
+                    "PPPoE connections must use "
+                    "PPPoE username identity."
+                )
+
+            if not self.username:
+                errors["username"] = (
+                    "PPPoE username is required."
+                )
+
+        elif connection_mode == ConnectionMode.IPOE:
+            valid_types = {
+                ConnectionIdentityType.MAC_ADDRESS,
+                ConnectionIdentityType.DHCP_CLIENT_ID,
+                ConnectionIdentityType.OPTION_82,
+            }
+
+            if self.identity_type not in valid_types:
+                errors["identity_type"] = (
+                    "IPoE connections must use MAC address, "
+                    "DHCP Client ID, or Option 82 identity."
+                )
+
+            if (
+                self.identity_type
+                == ConnectionIdentityType.MAC_ADDRESS
+                and not self.mac_address
+            ):
+                errors["mac_address"] = (
+                    "MAC address is required for "
+                    "MAC-based IPoE identity."
+                )
+
+            if (
+                self.identity_type
+                == ConnectionIdentityType.DHCP_CLIENT_ID
+                and not self.dhcp_client_id
+            ):
+                errors["dhcp_client_id"] = (
+                    "DHCP Client ID is required."
+                )
+
+            if (
+                self.identity_type
+                == ConnectionIdentityType.OPTION_82
+                and not self.circuit_id
+                and not self.remote_id
+            ):
+                errors["circuit_id"] = (
+                    "At least a circuit ID or remote ID "
+                    "is required for Option 82 identity."
+                )
+
+        elif connection_mode == ConnectionMode.STATIC:
+            if self.identity_type != (
+                ConnectionIdentityType.STATIC_IP
+            ):
+                errors["identity_type"] = (
+                    "Static connections must use "
+                    "static IP identity."
+                )
+
+            if not self.ip_address:
+                errors["ip_address"] = (
+                    "IP address is required for "
+                    "static identity."
+                )
+
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self):
+        return (
+            f"{self.connection.subscription.client.account_number} - "
+            f"{self.get_identity_type_display()}"
+        )
+
 #SUBSCRIPTION MODEL
 class Subscription(models.Model):
     client = models.ForeignKey(Client, on_delete=models.CASCADE)
