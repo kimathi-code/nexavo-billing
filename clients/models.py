@@ -4,8 +4,8 @@ from django.utils import timezone
 from django.contrib.auth.models import User
 from django.conf import settings
 
-# Client model
 
+# Client model
 class Client(models.Model):
 
     name = models.CharField(max_length=100)
@@ -98,6 +98,7 @@ class ConnectionMode(models.TextChoices):
     PPPOE = "pppoe", "PPPoE"
     IPOE = "ipoe", "IPoE"
     STATIC = "static", "Static"
+
 
 class ConnectionProvisioningStatus(models.TextChoices):
     PENDING = "pending", "Pending"
@@ -344,6 +345,109 @@ class ConnectionIdentity(models.Model):
             f"{self.get_identity_type_display()}"
         )
 
+
+class NetworkDeviceType(models.TextChoices):
+    ROUTER = "router", "Router"
+    OLT = "olt", "OLT"
+    SWITCH = "switch", "Switch"
+    ACCESS_POINT = "access_point", "Access Point"
+
+
+class NetworkDevice(models.Model):
+    identifier = models.CharField(
+        max_length=64,
+        unique=True,
+    )
+    name = models.CharField(
+        max_length=100,
+    )
+    device_type = models.CharField(
+        max_length=30,
+        choices=NetworkDeviceType.choices,
+    )
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return f"{self.name} ({self.identifier})"
+
+
+class IPAllocationMode(models.TextChoices):
+    DYNAMIC = "dynamic", "Dynamic"
+    STATIC = "static", "Static"
+    NONE = "none", "None"
+
+
+class ConnectionConfiguration(models.Model):
+    connection = models.OneToOneField(
+        "Connection",
+        on_delete=models.CASCADE,
+        related_name="configuration",
+    )
+    network_device = models.ForeignKey(
+        NetworkDevice,
+        on_delete=models.PROTECT,
+        related_name="connection_configurations",
+    )
+    service_vlan = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+    )
+    ip_allocation_mode = models.CharField(
+        max_length=20,
+        choices=IPAllocationMode.choices,
+        default=IPAllocationMode.DYNAMIC,
+    )
+    ip_address = models.GenericIPAddressField(
+        null=True,
+        blank=True,
+    )
+    subnet_prefix = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+    )
+    gateway = models.GenericIPAddressField(
+        null=True,
+        blank=True,
+    )
+    dns_servers = models.JSONField(
+        default=list,
+        blank=True,
+    )
+    mtu = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+    )
+    mss = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+    )
+    routing_policy = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+    )
+    firewall_profile = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+    )
+    session_limit = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+    )
+    attributes = models.JSONField(
+        default=dict,
+        blank=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
 #SUBSCRIPTION MODEL
 class Subscription(models.Model):
     client = models.ForeignKey(Client, on_delete=models.CASCADE)
@@ -471,6 +575,8 @@ class ExtensionLog(models.Model):
             f"{self.days_added} day extension - "
             f"{self.created_at}"
         )
+
+  
 #MIKROTIK LOG MODEL
 class MikroTikLog(models.Model):
 
@@ -503,7 +609,8 @@ class MikroTikLog(models.Model):
             f"{self.action} - "
             f"{self.created_at}"
         )
-    
+
+
 #NotificationLog model
 class NotificationLog(models.Model):
 
@@ -618,7 +725,8 @@ class Payment(models.Model):
             f"{self.amount} - "
             f"{self.transaction_code}"
         )
-    
+
+
 #MPESA_TRANSACTION MODEL
 class MpesaTransaction(models.Model):
 
@@ -669,6 +777,7 @@ class MpesaTransaction(models.Model):
             f"{self.receipt_number} - "
             f"{self.account_reference}"
         )
+
 
 #STK PUSH TRANSACTION MODEL
 class StkPushRequest(models.Model):
@@ -749,6 +858,7 @@ class StkPushRequest(models.Model):
             f"KES {self.amount} | "
             f"{self.status}"
         )
+
 
 #invoice model
 class Invoice(models.Model):
@@ -929,10 +1039,9 @@ class InvoiceItem(models.Model):
             f"{self.description} - "
             f"{self.quantity} × {self.unit_price} = {self.total}"
         )
-    
-    
-# PAYMENT ALLOCATION MODEL
 
+
+# PAYMENT ALLOCATION MODEL
 class PaymentAllocation(models.Model):
     payment = models.ForeignKey(
         'Payment',
@@ -985,6 +1094,7 @@ class PaymentAllocation(models.Model):
             f"{self.invoice.invoice_number} - "
             f"KES {self.amount}{status}"
         )
+
 
 # Wallet allocation model
 class WalletAllocation(models.Model):
@@ -1060,4 +1170,3 @@ class WalletAllocation(models.Model):
             f"{self.invoice.invoice_number} - "
             f"KES {self.amount}{status}"
         )
-
