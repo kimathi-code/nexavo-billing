@@ -13,6 +13,8 @@ import json
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
+from services.connection_service import create_subscription_with_connection
+
 from services.mpesa_service import (
     process_payment_transaction,
     extract_mpesa_data
@@ -108,13 +110,21 @@ def delete_client(request, id):
 def create_subscription(request):
     if request.method == 'POST':
         form = SubscriptionForm(request.POST)
+
         if form.is_valid():
-            form.save()
+            subscription = form.save(commit=False)
+
+            create_subscription_with_connection(subscription)
+
             return redirect('client_list')
     else:
         form = SubscriptionForm()
 
-    return render(request, 'clients/create_subscription.html', {'form': form})
+    return render(
+        request,
+        'clients/create_subscription.html',
+        {'form': form}
+    )
 
 #active clients views
 def active_clients(request):
