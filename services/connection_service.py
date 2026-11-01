@@ -122,15 +122,11 @@ def reconcile_connection(connection) -> bool:
     try:
         subscription = connection.subscription
 
-        if subscription.connection_mode == ConnectionMode.PPPOE:
-            return _reconcile_pppoe(connection)
-
-        _mark_error(
-            connection,
-            f"Unsupported connection mode: "
-            f"{subscription.connection_mode}",
+        handler = _get_reconciliation_handler(
+            subscription.connection_mode
         )
-        return False
+
+        return handler(connection)
 
     except Exception as exc:
         logger.exception(
@@ -139,6 +135,21 @@ def reconcile_connection(connection) -> bool:
         )
         _mark_error(connection, str(exc))
         return False
+
+
+def _get_reconciliation_handler(connection_mode):
+    """
+    Return the reconciliation handler for a connection mode.
+
+    Only PPPoE is currently implemented. IPoE and Static will be
+    added in later phases.
+    """
+    if connection_mode == ConnectionMode.PPPOE:
+        return _reconcile_pppoe
+
+    raise ValueError(
+        f"Unsupported connection mode: {connection_mode}"
+    )
 
 
 def _reconcile_pppoe(connection) -> bool:

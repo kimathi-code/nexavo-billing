@@ -12,7 +12,12 @@ from clients.models import (
     Package,
     Subscription,
 )
-from services.connection_service import reconcile_connection
+
+from services.connection_service import (
+    _get_reconciliation_handler,
+    _reconcile_pppoe,
+    reconcile_connection,
+)
 
 
 class ConnectionReconciliationTests(TestCase):
@@ -317,4 +322,25 @@ class ConnectionReconciliationTests(TestCase):
         self.assertEqual(
             self.subscription.status,
             original_status,
+        )
+
+    def test_pppoe_mode_returns_pppoe_reconciliation_handler(self):
+        handler = _get_reconciliation_handler(
+            ConnectionMode.PPPOE
+        )
+
+        self.assertIs(
+            handler,
+            _reconcile_pppoe,
+        )
+
+    def test_unsupported_mode_raises_value_error(self):
+        with self.assertRaises(ValueError) as context:
+            _get_reconciliation_handler(
+                ConnectionMode.IPOE
+            )
+
+        self.assertIn(
+            "Unsupported connection mode",
+            str(context.exception),
         )
