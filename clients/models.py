@@ -448,6 +448,52 @@ class ConnectionConfiguration(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
 
+class ManagementProtocol(models.TextChoices):
+    ROUTEROS_API = "routeros_api", "RouterOS API"
+    SSH = "ssh", "SSH"
+    SNMP = "snmp", "SNMP"
+    NETCONF = "netconf", "NETCONF"
+    REST_API = "rest_api", "REST API"
+
+
+class NetworkDeviceManagement(models.Model):
+    network_device = models.ForeignKey(
+        NetworkDevice,
+        on_delete=models.CASCADE,
+        related_name="management_endpoints",
+    )
+
+    host = models.CharField(
+        max_length=255,
+    )
+
+    port = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+    )
+
+    protocol = models.CharField(
+        max_length=30,
+        choices=ManagementProtocol.choices,
+    )
+
+    priority = models.PositiveSmallIntegerField(
+        default=100,
+    )
+
+    active = models.BooleanField(
+        default=True,
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True,
+    )
+
+
 #SUBSCRIPTION MODEL
 class Subscription(models.Model):
     client = models.ForeignKey(Client, on_delete=models.CASCADE)
