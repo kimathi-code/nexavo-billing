@@ -455,6 +455,11 @@ class ManagementProtocol(models.TextChoices):
     NETCONF = "netconf", "NETCONF"
     REST_API = "rest_api", "REST API"
 
+class CredentialType(models.TextChoices):
+    USERNAME_PASSWORD = "username_password", "Username / Password"
+    API_TOKEN = "api_token", "API Token"
+    SSH_KEY = "ssh_key", "SSH Key"
+    SNMP_COMMUNITY = "snmp_community", "SNMP Community"
 
 class NetworkDeviceManagement(models.Model):
     network_device = models.ForeignKey(
@@ -492,6 +497,73 @@ class NetworkDeviceManagement(models.Model):
     updated_at = models.DateTimeField(
         auto_now=True,
     )
+
+
+class NetworkCredential(models.Model):
+    name = models.CharField(max_length=100)
+
+    credential_type = models.CharField(
+        max_length=30,
+        choices=CredentialType.choices,
+    )
+
+    username = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+    )
+
+    secret = models.TextField(
+        blank=True,
+        default="",
+    )
+
+    active = models.BooleanField(default=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return f"{self.name} ({self.get_credential_type_display()})"
+
+
+class NetworkDeviceManagementCredential(models.Model):
+    management_endpoint = models.ForeignKey(
+        NetworkDeviceManagement,
+        on_delete=models.CASCADE,
+        related_name="credential_assignments",
+    )
+
+    credential = models.ForeignKey(
+        NetworkCredential,
+        on_delete=models.PROTECT,
+        related_name="management_assignments",
+    )
+
+    priority = models.PositiveSmallIntegerField(default=100)
+
+    active = models.BooleanField(default=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["priority", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["management_endpoint", "credential"],
+                name="unique_management_endpoint_credential",
+            ),
+        ]
+
+    def __str__(self):
+        return (
+            f"{self.management_endpoint} - "
+            f"{self.credential.name}"
+        )
 
 
 #SUBSCRIPTION MODEL
