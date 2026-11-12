@@ -3,6 +3,13 @@ from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase
 
+from cryptography.fernet import Fernet
+
+from django.core.exceptions import ImproperlyConfigured
+from django.test import TestCase, override_settings
+
+from services.credential_encryption import CredentialDecryptionError
+
 from clients.models import (
     CredentialType,
     ManagementProtocol,
@@ -13,6 +20,12 @@ from clients.models import (
     NetworkDeviceType,
 )
 
+
+TEST_ENCRYPTION_KEY = Fernet.generate_key().decode("utf-8")
+
+@override_settings(
+    NETWORK_CREDENTIAL_ENCRYPTION_KEYS=TEST_ENCRYPTION_KEY
+)
 
 class NetworkCredentialModelTests(TestCase):
 
@@ -43,6 +56,7 @@ class NetworkCredentialModelTests(TestCase):
             protocol=ManagementProtocol.ROUTEROS_API,
         )
 
+
     def create_credential(
         self,
         name="Nexavo Router Admin",
@@ -50,12 +64,17 @@ class NetworkCredentialModelTests(TestCase):
         username="admin",
         secret="development-secret",
     ):
-        return NetworkCredential.objects.create(
+        credential = NetworkCredential.objects.create(
             name=name,
             credential_type=credential_type,
             username=username,
-            secret=secret,
         )
+
+        credential.set_secret(secret)
+        credential.save(update_fields=["encrypted_secret", "updated_at"])
+
+        return credential
+
 
     def test_create_username_password_credential(self):
         credential = self.create_credential()
@@ -227,3 +246,85 @@ class NetworkCredentialModelTests(TestCase):
             ).count(),
             0,
         )
+
+    def test_secret_is_encrypted_in_database(self):
+        credential = self.create_credential(
+            secret="my-router-password"
+        )
+
+        credential.refresh_from_db()
+
+        self.assertNotEqual(
+            credential.encrypted_secret,
+            "my-router-password",
+        )
+
+    def test_secret_can_be_decrypted(self):
+        credential = self.create_credential(
+            secret="my-router-password"
+        )
+
+        self.assertEqual(
+            credential.get_secret(),
+            "my-router-password",
+        )
+
+    def test_secret_is_not_exposed_in_string_representation(self):
+        credential = self.create_credential(
+            secret="my-router-password"
+        )
+
+        self.assertNotIn(
+            "my-router-password",
+            str(credential),
+        )
+
+    def test_missing_encryption_key_raises_configuration_error(self):
+        credential = self.create_credential()
+
+        with self.settings(
+            NETWORK_CREDENTIAL_ENCRYPTION_KEYS=""
+        ):
+            with self.assertRaises(ImproperlyConfigured):
+                credential.get_secret()
+
+    def test_invalid_encryption_key_raises_configuration_error(self):
+        credential = self.create_credential()
+
+        with self.settings(
+            NETWORK_CREDENTIAL_ENCRYPTION_KEYS="invalid-key"
+        ):
+            with self.assertRaises(ImproperlyConfigured):
+                credential.get_secret()
+
+    def test_tampered_ciphertext_raises_decryption_error(self):
+        credential = self.create_credential(
+            secret="my-router-password"
+        )
+
+        ciphertext = credential.encrypted_secret
+
+        # Modify one character in the encrypted value.
+        replacement = "A" if ciphertext[10] != "A" else "B"
+
+        credential.encrypted_secret = (
+            ciphertext[:10] + replacement + ciphertext[11:]
+        )
+
+        credential.save(update_fields=["encrypted_secret"])
+
+        with self.assertRaises(CredentialDecryptionError):
+            credential.get_secret()
+
+    def test_empty_secret_clears_encrypted_secret(self):
+        credential = self.create_credential(
+            secret="my-router-password"
+        )
+
+        credential.set_secret("")
+        credential.save(update_fields=["encrypted_secret"])
+
+        credential.refresh_from_db()
+
+        self.assertEqual(credential.encrypted_secret, "")
+        self.assertEqual(credential.get_secret(), "")

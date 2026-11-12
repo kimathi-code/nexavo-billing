@@ -513,7 +513,7 @@ class NetworkCredential(models.Model):
         default="",
     )
 
-    secret = models.TextField(
+    encrypted_secret = models.TextField(
         blank=True,
         default="",
     )
@@ -525,6 +525,28 @@ class NetworkCredential(models.Model):
 
     class Meta:
         ordering = ["name"]
+
+    def set_secret(self, value):
+        """Encrypt a credential and assign it for database storage."""
+        from services.credential_encryption import encrypt_secret
+
+        if not isinstance(value, str):
+            raise TypeError("Credential must be a string.")
+
+        if not value:
+            self.encrypted_secret = ""
+            return
+
+        self.encrypted_secret = encrypt_secret(value)
+
+    def get_secret(self):
+        """Return the decrypted credential."""
+        from services.credential_encryption import decrypt_secret
+
+        if not self.encrypted_secret:
+            return ""
+
+        return decrypt_secret(self.encrypted_secret)
 
     def __str__(self):
         return f"{self.name} ({self.get_credential_type_display()})"

@@ -22,6 +22,12 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Load environment variables from .env file
 load_dotenv(BASE_DIR / ".env")
 
+# Network credential encryption
+NETWORK_CREDENTIAL_ENCRYPTION_KEYS = os.getenv(
+    "NETWORK_CREDENTIAL_ENCRYPTION_KEYS",
+    ""
+)
+
 # Directory for application log files
 LOG_DIR = BASE_DIR / "logs"
 # Ensure the log directory exists
