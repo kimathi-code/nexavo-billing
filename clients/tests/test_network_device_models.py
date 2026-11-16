@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 
@@ -9,6 +10,7 @@ from clients.models import (
     IPAllocationMode,
     NetworkDevice,
     NetworkDeviceType,
+    NetworkDeviceVendor,
     Package,
     Subscription,
 )
@@ -20,11 +22,13 @@ class NetworkDeviceModelTests(TestCase):
             identifier="CCR2004-MAIN",
             name="NEXAVO CCR2004",
             device_type=NetworkDeviceType.ROUTER,
+            vendor=NetworkDeviceVendor.MIKROTIK,
         )
 
         self.assertEqual(device.identifier, "CCR2004-MAIN")
         self.assertEqual(device.name, "NEXAVO CCR2004")
         self.assertEqual(device.device_type, NetworkDeviceType.ROUTER)
+        self.assertEqual(device.vendor, NetworkDeviceVendor.MIKROTIK)
         self.assertTrue(device.active)
 
     def test_network_device_identifier_is_unique(self):
@@ -32,6 +36,7 @@ class NetworkDeviceModelTests(TestCase):
             identifier="CCR2004-MAIN",
             name="NEXAVO CCR2004",
             device_type=NetworkDeviceType.ROUTER,
+            vendor=NetworkDeviceVendor.MIKROTIK,
         )
 
         with self.assertRaises(IntegrityError):
@@ -40,24 +45,92 @@ class NetworkDeviceModelTests(TestCase):
                     identifier="CCR2004-MAIN",
                     name="Another Device",
                     device_type=NetworkDeviceType.ROUTER,
+                    vendor=NetworkDeviceVendor.MIKROTIK,
                 )
 
-    def test_network_device_supports_all_defined_device_types(self):
-        device_types = [
-            NetworkDeviceType.ROUTER,
-            NetworkDeviceType.OLT,
-            NetworkDeviceType.SWITCH,
-            NetworkDeviceType.ACCESS_POINT,
+    def test_network_device_supports_all_defined_vendors(self):
+        vendors = [
+            NetworkDeviceVendor.MIKROTIK,
+            NetworkDeviceVendor.TP_LINK,
+            NetworkDeviceVendor.VSOL,
+            NetworkDeviceVendor.UBIQUITI,
+            NetworkDeviceVendor.OTHER,
         ]
 
-        for index, device_type in enumerate(device_types):
+        for index, vendor in enumerate(vendors):
             device = NetworkDevice.objects.create(
-                identifier=f"DEVICE-{index}",
-                name=f"Device {index}",
-                device_type=device_type,
+                identifier=f"VENDOR-DEVICE-{index}",
+                name=f"Vendor Device {index}",
+                device_type=NetworkDeviceType.ROUTER,
+                vendor=vendor,
             )
 
-            self.assertEqual(device.device_type, device_type)
+            self.assertEqual(device.vendor, vendor)
+
+    def test_network_device_stores_mikrotik_vendor(self):
+        device = NetworkDevice.objects.create(
+            identifier="CCR2004-MAIN",
+            name="NEXAVO CCR2004",
+            device_type=NetworkDeviceType.ROUTER,
+            vendor=NetworkDeviceVendor.MIKROTIK,
+        )
+
+        self.assertEqual(
+            device.vendor,
+            NetworkDeviceVendor.MIKROTIK,
+        )
+
+    def test_network_device_supports_all_defined_vendors(self):
+        vendors = [
+            NetworkDeviceVendor.MIKROTIK,
+            NetworkDeviceVendor.TP_LINK,
+            NetworkDeviceVendor.VSOL,
+            NetworkDeviceVendor.UBIQUITI,
+            NetworkDeviceVendor.OTHER,
+        ]
+
+        for index, vendor in enumerate(vendors):
+            device = NetworkDevice.objects.create(
+                identifier=f"VENDOR-DEVICE-{index}",
+                name=f"Vendor Device {index}",
+                device_type=NetworkDeviceType.ROUTER,
+                vendor=vendor,
+            )
+
+            self.assertEqual(device.vendor, vendor)
+            self.assertEqual(device.vendor, vendor)
+
+    def test_vendor_is_independent_of_device_type(self):
+        switch = NetworkDevice.objects.create(
+            identifier="ES205GP-01",
+            name="Apartment Managed Switch",
+            device_type=NetworkDeviceType.SWITCH,
+            vendor=NetworkDeviceVendor.TP_LINK,
+        )
+
+        olt = NetworkDevice.objects.create(
+            identifier="VSOL-OLT-01",
+            name="Nexavo EPON OLT",
+            device_type=NetworkDeviceType.OLT,
+            vendor=NetworkDeviceVendor.VSOL,
+        )
+
+        self.assertEqual(switch.vendor, NetworkDeviceVendor.TP_LINK)
+        self.assertEqual(switch.device_type, NetworkDeviceType.SWITCH)
+
+        self.assertEqual(olt.vendor, NetworkDeviceVendor.VSOL)
+        self.assertEqual(olt.device_type, NetworkDeviceType.OLT)
+
+    def test_network_device_rejects_invalid_vendor(self):
+        device = NetworkDevice(
+            identifier="INVALID-DEVICE",
+            name="Invalid Device",
+            device_type=NetworkDeviceType.ROUTER,
+            vendor="unknown_vendor",
+        )
+
+        with self.assertRaises(ValidationError):
+            device.full_clean()
 
 
 class ConnectionConfigurationModelTests(TestCase):
@@ -92,6 +165,7 @@ class ConnectionConfigurationModelTests(TestCase):
             identifier="CCR2004-MAIN",
             name="NEXAVO CCR2004",
             device_type=NetworkDeviceType.ROUTER,
+            vendor=NetworkDeviceVendor.MIKROTIK,
         )
 
     def test_connection_configuration_can_be_created(self):

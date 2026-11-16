@@ -5,6 +5,7 @@ from clients.models import (
     NetworkDevice,
     NetworkDeviceManagement,
     NetworkDeviceType,
+    NetworkDeviceVendor
 )
 
 
@@ -14,6 +15,7 @@ class NetworkDeviceManagementModelTests(TestCase):
             identifier="NEXAVO-TEST-CCR",
             name="Core Router",
             device_type=NetworkDeviceType.ROUTER,
+            vendor=NetworkDeviceVendor.MIKROTIK,
         )
 
     def test_management_endpoint_can_be_created(self):

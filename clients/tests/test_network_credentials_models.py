@@ -18,6 +18,7 @@ from clients.models import (
     NetworkDeviceManagement,
     NetworkDeviceManagementCredential,
     NetworkDeviceType,
+    NetworkDeviceVendor
 )
 
 
@@ -34,12 +35,14 @@ class NetworkCredentialModelTests(TestCase):
             identifier="NEXAVO-ROUTER-01",
             name="Core Router",
             device_type=NetworkDeviceType.ROUTER,
+            vendor=NetworkDeviceVendor.MIKROTIK,
         )
 
         self.backup_router = NetworkDevice.objects.create(
             identifier="NEXAVO-ROUTER-02",
             name="Backup Router",
             device_type=NetworkDeviceType.ROUTER,
+            vendor=NetworkDeviceVendor.MIKROTIK,
         )
 
         self.endpoint = NetworkDeviceManagement.objects.create(

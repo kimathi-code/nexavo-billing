@@ -14,6 +14,7 @@ from clients.models import (
     NetworkDeviceType,
     Package,
     Subscription,
+    NetworkDeviceVendor
 )
 
 from services.connection_service import (
@@ -116,6 +117,7 @@ class EnsureConnectionTests(TestCase):
             identifier="test-router",
             name="Test Router",
             device_type=NetworkDeviceType.ROUTER,
+            vendor=NetworkDeviceVendor.MIKROTIK,
         )
 
         subscription = self.create_subscription()

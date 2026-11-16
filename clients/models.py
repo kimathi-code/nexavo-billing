@@ -351,6 +351,15 @@ class NetworkDeviceType(models.TextChoices):
     OLT = "olt", "OLT"
     SWITCH = "switch", "Switch"
     ACCESS_POINT = "access_point", "Access Point"
+    WIRELESS_STATION = "wireless_station", "Wireless Station / CPE"
+
+
+class NetworkDeviceVendor(models.TextChoices):
+    MIKROTIK = "mikrotik", "MikroTik"
+    TP_LINK = "tp_link", "TP-Link"
+    VSOL = "vsol", "V-SOL"
+    UBIQUITI = "ubiquiti", "Ubiquiti"
+    OTHER = "other", "Other"
 
 
 class NetworkDevice(models.Model):
@@ -364,6 +373,10 @@ class NetworkDevice(models.Model):
     device_type = models.CharField(
         max_length=30,
         choices=NetworkDeviceType.choices,
+    )
+    vendor = models.CharField(
+        max_length=30,
+        choices=NetworkDeviceVendor.choices,
     )
     active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)

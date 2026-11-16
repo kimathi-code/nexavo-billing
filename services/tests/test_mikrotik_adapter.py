@@ -13,6 +13,7 @@ from clients.models import (
     NetworkDeviceManagement,
     NetworkDeviceManagementCredential,
     NetworkDeviceType,
+    NetworkDeviceVendor
 )
 
 from services.adapters.mikrotik import (
@@ -34,6 +35,7 @@ class MikroTikAdapterConnectionTests(TestCase):
             identifier="NEXAVO-ROUTER-01",
             name="Nexavo Core Router",
             device_type=NetworkDeviceType.ROUTER,
+            vendor=NetworkDeviceVendor.MIKROTIK,
         )
 
         self.endpoint = NetworkDeviceManagement.objects.create(
