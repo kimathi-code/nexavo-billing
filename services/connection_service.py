@@ -13,12 +13,7 @@ from clients.models import (
     ConnectionConfiguration,
 )
 
-from scripts.mikrotik.connect import get_mikrotik_api
-from scripts.mikrotik.mikrotik_services import (
-    disable_ppp_secret,
-    disconnect_active_session,
-    enable_ppp_secret,
-)
+from services.adapters.factory import get_network_device_adapter
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +106,7 @@ def create_subscription_with_connection(subscription):
 
     return subscription
 
+
 def reconcile_connection(connection) -> bool:
     """
     Reconcile a connection's network state with its subscription state.
@@ -154,9 +150,8 @@ def _get_reconciliation_handler(connection_mode):
 
 def _reconcile_pppoe(connection) -> bool:
     """
-    Reconcile a PPPoE connection using its ConnectionIdentity.
-
-    The existing MikroTik PPPoE implementation remains unchanged.
+    Reconcile a PPPoE connection using its ConnectionIdentity
+    and assigned NetworkDevice adapter.
     """
     try:
         identity = connection.identity
@@ -184,13 +179,25 @@ def _reconcile_pppoe(connection) -> bool:
     username = identity.username
     subscription = connection.subscription
 
-    api_connection = None
+    # A PPPoE connection must have an explicitly assigned device.
+    try:
+        configuration = connection.configuration
+    except ObjectDoesNotExist:
+        _mark_error(
+            connection,
+            "PPPoE connection has no device configuration.",
+        )
+        return False
+
+    network_device = configuration.network_device
+
+    adapter = None
 
     try:
-        api, api_connection = get_mikrotik_api()
+        adapter = get_network_device_adapter(network_device)
 
         if subscription.status == "active":
-            enabled = enable_ppp_secret(username, api)
+            enabled = adapter.enable_pppoe_secret(username)
 
             if enabled is False:
                 _mark_error(
@@ -199,10 +206,10 @@ def _reconcile_pppoe(connection) -> bool:
                 )
                 return False
 
-            disconnect_active_session(username, api)
+            adapter.disconnect_pppoe_session(username)
 
         else:
-            disabled = disable_ppp_secret(username, api)
+            disabled = adapter.disable_pppoe_secret(username)
 
             if disabled is False:
                 _mark_error(
@@ -234,12 +241,14 @@ def _reconcile_pppoe(connection) -> bool:
         return False
 
     finally:
-        if api_connection:
+        if adapter is not None:
             try:
-                api_connection.disconnect()
+                adapter.close()
             except Exception:
                 logger.exception(
-                    "Failed to disconnect MikroTik API connection."
+                    "Failed to close network device adapter "
+                    "for PPPoE username '%s'.",
+                    username,
                 )
 
 

@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 from django.test import TestCase
+from services.adapters.mikrotik import NetworkDeviceConnectionError
 
 from clients.models import (
     Client,
@@ -11,6 +12,10 @@ from clients.models import (
     ConnectionProvisioningStatus,
     Package,
     Subscription,
+    ConnectionConfiguration,
+    NetworkDevice,
+    NetworkDeviceType,
+    NetworkDeviceVendor,
 )
 
 from services.connection_service import (
@@ -48,38 +53,50 @@ class ConnectionReconciliationTests(TestCase):
             subscription=self.subscription,
         )
 
+        self.network_device = NetworkDevice.objects.create(
+            identifier="TEST-ROUTER-01",
+            name="Test MikroTik Router",
+            device_type=NetworkDeviceType.ROUTER,
+            vendor=NetworkDeviceVendor.MIKROTIK,
+        )
+
+        self.configuration = ConnectionConfiguration.objects.create(
+            connection=self.connection,
+            network_device=self.network_device,
+        )
+
         self.identity = ConnectionIdentity.objects.create(
             connection=self.connection,
             identity_type=ConnectionIdentityType.PPPOE_USERNAME,
             username="test-pppoe-user",
         )
 
-    @patch("services.connection_service.disconnect_active_session")
-    @patch("services.connection_service.enable_ppp_secret")
-    @patch("services.connection_service.get_mikrotik_api")
+    def create_mock_adapter(self, mock_factory):
+        adapter = MagicMock()
+        mock_factory.return_value = adapter
+        return adapter
+
+    @patch("services.connection_service.get_network_device_adapter")
     def test_active_pppoe_connection_enables_ppp_secret(
         self,
-        mock_get_api,
-        mock_enable,
-        mock_disconnect,
+        mock_get_adapter,
     ):
-        api = MagicMock()
-        api_connection = MagicMock()
-
-        mock_get_api.return_value = (api, api_connection)
-        mock_enable.return_value = True
+        adapter = self.create_mock_adapter(mock_get_adapter)
+        adapter.enable_pppoe_secret.return_value = True
 
         result = reconcile_connection(self.connection)
 
         self.assertTrue(result)
-        mock_enable.assert_called_once_with(
+
+        mock_get_adapter.assert_called_once_with(self.network_device)
+
+        adapter.enable_pppoe_secret.assert_called_once_with(
             "test-pppoe-user",
-            api,
         )
-        mock_disconnect.assert_called_once_with(
+        adapter.disconnect_pppoe_session.assert_called_once_with(
             "test-pppoe-user",
-            api,
         )
+        adapter.close.assert_called_once()
 
         self.connection.refresh_from_db()
 
@@ -87,59 +104,44 @@ class ConnectionReconciliationTests(TestCase):
             self.connection.provisioning_status,
             ConnectionProvisioningStatus.PROVISIONED,
         )
-        self.assertEqual(
-            self.connection.provisioning_error,
-            "",
-        )
+        self.assertEqual(self.connection.provisioning_error, "")
 
-    @patch("services.connection_service.disconnect_active_session")
-    @patch("services.connection_service.enable_ppp_secret")
-    @patch("services.connection_service.get_mikrotik_api")
+    @patch("services.connection_service.get_network_device_adapter")
     def test_active_pppoe_connection_disconnects_existing_session(
         self,
-        mock_get_api,
-        mock_enable,
-        mock_disconnect,
+        mock_get_adapter,
     ):
-        api = MagicMock()
-        api_connection = MagicMock()
-
-        mock_get_api.return_value = (api, api_connection)
-        mock_enable.return_value = True
+        adapter = self.create_mock_adapter(mock_get_adapter)
+        adapter.enable_pppoe_secret.return_value = True
 
         result = reconcile_connection(self.connection)
 
         self.assertTrue(result)
 
-        mock_disconnect.assert_called_once_with(
+        adapter.disconnect_pppoe_session.assert_called_once_with(
             "test-pppoe-user",
-            api,
         )
+        adapter.close.assert_called_once()
 
-    @patch("services.connection_service.disable_ppp_secret")
-    @patch("services.connection_service.get_mikrotik_api")
+    @patch("services.connection_service.get_network_device_adapter")
     def test_inactive_pppoe_connection_disables_ppp_secret(
         self,
-        mock_get_api,
-        mock_disable,
+        mock_get_adapter,
     ):
         self.subscription.status = "expired"
         self.subscription.save(update_fields=["status"])
 
-        api = MagicMock()
-        api_connection = MagicMock()
-
-        mock_get_api.return_value = (api, api_connection)
-        mock_disable.return_value = True
+        adapter = self.create_mock_adapter(mock_get_adapter)
+        adapter.disable_pppoe_secret.return_value = True
 
         result = reconcile_connection(self.connection)
 
         self.assertTrue(result)
 
-        mock_disable.assert_called_once_with(
+        adapter.disable_pppoe_secret.assert_called_once_with(
             "test-pppoe-user",
-            api,
         )
+        adapter.close.assert_called_once()
 
         self.connection.refresh_from_db()
 
@@ -226,22 +228,22 @@ class ConnectionReconciliationTests(TestCase):
             self.connection.provisioning_error.lower(),
         )
 
-    @patch("services.connection_service.enable_ppp_secret")
-    @patch("services.connection_service.get_mikrotik_api")
+    @patch("services.connection_service.get_network_device_adapter")
     def test_mikrotik_failure_sets_connection_error(
         self,
-        mock_get_api,
-        mock_enable,
+        mock_get_adapter,
     ):
-        api = MagicMock()
-        api_connection = MagicMock()
-
-        mock_get_api.return_value = (api, api_connection)
-        mock_enable.return_value = False
+        adapter = self.create_mock_adapter(mock_get_adapter)
+        adapter.enable_pppoe_secret.return_value = False
 
         result = reconcile_connection(self.connection)
 
         self.assertFalse(result)
+
+        adapter.enable_pppoe_secret.assert_called_once_with(
+            "test-pppoe-user",
+        )
+        adapter.close.assert_called_once()
 
         self.connection.refresh_from_db()
 
@@ -255,20 +257,13 @@ class ConnectionReconciliationTests(TestCase):
             self.connection.provisioning_error.lower(),
         )
 
-    @patch("services.connection_service.disconnect_active_session")
-    @patch("services.connection_service.enable_ppp_secret")
-    @patch("services.connection_service.get_mikrotik_api")
+    @patch("services.connection_service.get_network_device_adapter")
     def test_successful_reconciliation_sets_provisioned_status(
         self,
-        mock_get_api,
-        mock_enable,
-        mock_disconnect,
+        mock_get_adapter,
     ):
-        api = MagicMock()
-        api_connection = MagicMock()
-
-        mock_get_api.return_value = (api, api_connection)
-        mock_enable.return_value = True
+        adapter = self.create_mock_adapter(mock_get_adapter)
+        adapter.enable_pppoe_secret.return_value = True
 
         self.connection.provisioning_status = (
             ConnectionProvisioningStatus.ERROR
@@ -285,6 +280,8 @@ class ConnectionReconciliationTests(TestCase):
 
         self.assertTrue(result)
 
+        adapter.close.assert_called_once()
+
         self.connection.refresh_from_db()
 
         self.assertEqual(
@@ -296,26 +293,21 @@ class ConnectionReconciliationTests(TestCase):
             "",
         )
 
-    @patch("services.connection_service.disconnect_active_session")
-    @patch("services.connection_service.enable_ppp_secret")
-    @patch("services.connection_service.get_mikrotik_api")
+    @patch("services.connection_service.get_network_device_adapter")
     def test_reconciliation_does_not_change_subscription_status(
         self,
-        mock_get_api,
-        mock_enable,
-        mock_disconnect,
+        mock_get_adapter,
     ):
-        api = MagicMock()
-        api_connection = MagicMock()
-
-        mock_get_api.return_value = (api, api_connection)
-        mock_enable.return_value = True
+        adapter = self.create_mock_adapter(mock_get_adapter)
+        adapter.enable_pppoe_secret.return_value = True
 
         original_status = self.subscription.status
 
         result = reconcile_connection(self.connection)
 
         self.assertTrue(result)
+
+        adapter.close.assert_called_once()
 
         self.subscription.refresh_from_db()
 
@@ -343,4 +335,80 @@ class ConnectionReconciliationTests(TestCase):
         self.assertIn(
             "Unsupported connection mode",
             str(context.exception),
+        )
+
+    @patch("services.connection_service.get_network_device_adapter")
+    def test_missing_device_configuration_sets_error(
+        self,
+        mock_get_adapter,
+    ):
+        self.configuration.delete()
+        self.connection.refresh_from_db()
+
+        result = reconcile_connection(self.connection)
+
+        self.assertFalse(result)
+        mock_get_adapter.assert_not_called()
+
+        self.connection.refresh_from_db()
+
+        self.assertEqual(
+            self.connection.provisioning_status,
+            ConnectionProvisioningStatus.ERROR,
+        )
+
+    @patch("services.connection_service.get_network_device_adapter")
+    def test_adapter_operation_exception_sets_error_and_closes_adapter(
+        self,
+        mock_get_adapter,
+    ):
+        adapter = self.create_mock_adapter(mock_get_adapter)
+
+        adapter.enable_pppoe_secret.side_effect = Exception(
+            "Simulated RouterOS failure"
+        )
+
+        result = reconcile_connection(self.connection)
+
+        self.assertFalse(result)
+        adapter.close.assert_called_once()
+
+        self.connection.refresh_from_db()
+
+        self.assertEqual(
+            self.connection.provisioning_status,
+            ConnectionProvisioningStatus.ERROR,
+        )
+        self.assertIn(
+            "Simulated RouterOS failure",
+            self.connection.provisioning_error,
+        )
+
+    @patch("services.connection_service.get_network_device_adapter")
+    def test_adapter_connection_failure_sets_connection_error(
+        self,
+        mock_get_adapter,
+    ):
+        mock_get_adapter.side_effect = NetworkDeviceConnectionError(
+            "Unable to connect to MikroTik device."
+        )
+
+        result = reconcile_connection(self.connection)
+
+        self.assertFalse(result)
+
+        mock_get_adapter.assert_called_once_with(
+            self.network_device,
+        )
+
+        self.connection.refresh_from_db()
+
+        self.assertEqual(
+            self.connection.provisioning_status,
+            ConnectionProvisioningStatus.ERROR,
+        )
+
+        self.assertIn(
+            "unable to connect",
+            self.connection.provisioning_error.lower(),
         )
