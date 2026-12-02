@@ -38,6 +38,7 @@ from hotspot.services.voucher_service import (
 
 from hotspot.services.purchase_service import (
     PurchaseValidationError,
+    DuplicateHotspotPaymentError,
     create_hotspot_purchase,
     confirm_hotspot_purchase,
 )
@@ -71,7 +72,10 @@ from hotspot.services.device_handoff_service import (
     create_device_handoff_token,
 )
 
-from services.mpesa_service import process_payment_transaction
+from services.mpesa_service import (
+    process_payment_transaction,
+    extract_mpesa_data,
+)
 
 
 class HotspotVoucherServiceTests(TestCase):
@@ -456,6 +460,39 @@ class HotspotPurchaseServiceTests(TestCase):
             1,
         )
 
+    def test_different_receipt_cannot_confirm_paid_purchase(self):
+        purchase = create_hotspot_purchase(
+            plan=self.plan,
+            payment_method="mpesa",
+            phone_number="+254712345678",
+        )
+
+        first = confirm_hotspot_purchase(
+            purchase,
+            "TEST-MPESA-ORIGINAL",
+        )
+
+        original_voucher_id = first.voucher_id
+
+        with self.assertRaises(DuplicateHotspotPaymentError):
+            confirm_hotspot_purchase(
+                purchase,
+                "TEST-MPESA-ADDITIONAL",
+            )
+
+        purchase.refresh_from_db()
+
+        self.assertEqual(purchase.status, "paid")
+        self.assertEqual(
+            purchase.transaction_reference,
+            "TEST-MPESA-ORIGINAL",
+        )
+        self.assertEqual(
+            purchase.voucher_id,
+            original_voucher_id,
+        )
+        self.assertEqual(HotspotVoucher.objects.count(), 1)
+
     def test_inactive_plan_cannot_create_purchase(self):
         self.plan.active = False
         self.plan.save(update_fields=["active"])
@@ -654,6 +691,87 @@ class PaymentMatchingServiceTests(TestCase):
         self.assertIsNone(result.payment_type)
         self.assertIsNone(result.client)
         self.assertIsNone(result.hotspot_purchase)
+
+
+class MpesaPayloadParserTests(TestCase):
+
+    def setUp(self):
+        self.payload = {
+            "TransID": "QWE123457",
+            "BillRefNumber": "NXV-HS-AB12CD34",
+            "MSISDN": "254700000007",
+            "TransAmount": "10.00",
+        }
+
+    def test_valid_payload_returns_payment_data(self):
+        result = extract_mpesa_data(self.payload)
+
+        self.assertEqual(
+            result,
+            {
+                "receipt_number": "QWE123457",
+                "account_reference": "NXV-HS-AB12CD34",
+                "phone_number": "254700000007",
+                "amount": "10.00",
+            },
+        )
+
+    def test_non_dictionary_payload_is_rejected(self):
+        self.assertIsNone(extract_mpesa_data(None))
+        self.assertIsNone(extract_mpesa_data("invalid"))
+
+    def test_missing_required_fields_are_rejected(self):
+        required_fields = [
+            "TransID",
+            "BillRefNumber",
+            "MSISDN",
+            "TransAmount",
+        ]
+
+        for field in required_fields:
+            with self.subTest(field=field):
+                payload = self.payload.copy()
+                payload.pop(field)
+
+                self.assertIsNone(
+                    extract_mpesa_data(payload)
+                )
+
+    def test_empty_required_fields_are_rejected(self):
+        required_fields = [
+            "TransID",
+            "BillRefNumber",
+            "MSISDN",
+            "TransAmount",
+        ]
+
+        for field in required_fields:
+            with self.subTest(field=field):
+                payload = self.payload.copy()
+                payload[field] = ""
+
+                self.assertIsNone(
+                    extract_mpesa_data(payload)
+                )
+
+    def test_invalid_amount_is_rejected(self):
+        invalid_amounts = [
+            "invalid",
+            "NaN",
+            "Infinity",
+            "0",
+            "-10",
+        ]
+
+        for amount in invalid_amounts:
+            with self.subTest(amount=amount):
+                payload = self.payload.copy()
+                payload["TransAmount"] = amount
+
+                self.assertIsNone(
+                    extract_mpesa_data(payload)
+                )
+
 
 class MpesaPaymentProcessingTests(TestCase):
 
@@ -1288,7 +1406,10 @@ class MpesaPaymentProcessingTests(TestCase):
 
         purchase.refresh_from_db()
 
-        self.assertTrue(second_result["success"])
+        self.assertFalse(second_result["success"])
+        self.assertTrue(
+            second_result["reconciliation_required"]
+        )
 
         self.assertEqual(
             purchase.status,
@@ -1296,9 +1417,89 @@ class MpesaPaymentProcessingTests(TestCase):
         )
 
         self.assertEqual(
+            purchase.transaction_reference,
+            "QWE123470",
+        )
+
+        self.assertEqual(
             purchase.voucher_id,
             first_voucher_id,
         )
+
+        self.assertEqual(
+            HotspotVoucher.objects.count(),
+            1,
+        )
+
+        second_transaction = MpesaTransaction.objects.get(
+            receipt_number="QWE123456"
+        )
+
+        self.assertEqual(
+            second_transaction.processing_status,
+            "reconciliation",
+        )
+
+        self.assertIsNotNone(
+            second_transaction.processed_at,
+        )
+
+        mock_send_hotspot_voucher_sms.assert_not_called()
+
+
+    def test_invalid_payment_inputs_do_not_create_transaction(self):
+        invalid_cases = [
+            {
+                "receipt_number": "",
+                "account_reference": "NXV-TEST-001",
+                "phone_number": "254700000007",
+                "amount": "10.00",
+            },
+            {
+                "receipt_number": "INVALIDREF001",
+                "account_reference": "",
+                "phone_number": "254700000007",
+                "amount": "10.00",
+            },
+            {
+                "receipt_number": "INVALIDPHONE001",
+                "account_reference": "NXV-TEST-001",
+                "phone_number": "",
+                "amount": "10.00",
+            },
+            {
+                "receipt_number": "INVALIDAMOUNT1",
+                "account_reference": "NXV-TEST-001",
+                "phone_number": "254700000007",
+                "amount": "invalid",
+            },
+            {
+                "receipt_number": "INVALIDAMOUNT2",
+                "account_reference": "NXV-TEST-001",
+                "phone_number": "254700000007",
+                "amount": "0",
+            },
+            {
+                "receipt_number": "INVALIDAMOUNT3",
+                "account_reference": "NXV-TEST-001",
+                "phone_number": "254700000007",
+                "amount": "-10",
+            },
+        ]
+
+        for payment_data in invalid_cases:
+            with self.subTest(payment_data=payment_data):
+                result = process_payment_transaction(
+                    **payment_data
+                )
+
+                self.assertFalse(result["success"])
+
+        self.assertEqual(
+            MpesaTransaction.objects.count(),
+            0,
+        )
+
 
 class HotspotVoucherRedemptionTests(TestCase):
 

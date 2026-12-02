@@ -12,6 +12,11 @@ class PurchaseServiceError(Exception):
 class PurchaseValidationError(PurchaseServiceError):
     """Raised when a Hotspot purchase cannot be created or confirmed."""
 
+class DuplicateHotspotPaymentError(PurchaseServiceError):
+    """
+    Raised when a different M-Pesa receipt is submitted
+    for an already-paid Hotspot purchase.
+    """
 
 def create_hotspot_purchase(
     plan: HotspotPlan,
@@ -65,9 +70,12 @@ def confirm_hotspot_purchase(
     """
     Confirm a pending Hotspot purchase and issue its voucher.
 
-    The operation is idempotent:
-    if the purchase has already been paid and has a voucher,
-    the existing purchase is returned without creating another voucher.
+    The operation is idempotent for the original M-Pesa receipt:
+    repeated confirmation with the same receipt returns the
+    existing purchase without creating another voucher.
+
+    A different receipt against an already-paid purchase raises
+    DuplicateHotspotPaymentError for reconciliation.
     """
 
     if not isinstance(purchase, HotspotPurchase):
@@ -89,7 +97,19 @@ def confirm_hotspot_purchase(
 
     if locked_purchase.status == "paid":
         if locked_purchase.voucher_id:
-            return locked_purchase
+            if (
+                locked_purchase.transaction_reference
+                == transaction_reference
+            ):
+                return locked_purchase
+
+            raise DuplicateHotspotPaymentError(
+                f"Purchase {locked_purchase.pk} has already been "
+                f"paid using receipt "
+                f"{locked_purchase.transaction_reference}. "
+                f"Additional receipt {transaction_reference} "
+                "requires reconciliation."
+            )
 
         raise PurchaseServiceError(
             f"Purchase {locked_purchase.pk} is marked paid "

@@ -44,6 +44,7 @@ DEBUG = True
 
 ALLOWED_HOSTS = [
     "127.0.0.1",
+    "10.10.10.101",
     "localhost",
     ".ngrok-free.dev",
 ]

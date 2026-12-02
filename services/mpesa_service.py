@@ -2,7 +2,7 @@ import os
 import base64
 import requests
 import logging
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from datetime import datetime
 from django.utils import timezone
 from clients.models import (
@@ -22,6 +22,7 @@ from services.payment_matching_service import (
 from hotspot.services.purchase_service import (
     confirm_hotspot_purchase,
     PurchaseServiceError,
+    DuplicateHotspotPaymentError,
 )
 
 from hotspot.services.hotspot_notification_service import (
@@ -253,7 +254,53 @@ def process_payment_transaction(
     amount,
     payload=None
 ):
-    amount = Decimal(str(amount))
+    # ---------------------------------------------------------
+    # Validate payment inputs before creating any transaction
+    # ---------------------------------------------------------
+
+    required_values = {
+        "receipt_number": receipt_number,
+        "account_reference": account_reference,
+        "phone_number": phone_number,
+    }
+
+    for field, value in required_values.items():
+        if value is None or not str(value).strip():
+            logger.warning(
+                "Rejected M-Pesa payment: missing %s.",
+                field,
+            )
+            return {
+                "success": False,
+                "message": f"Invalid payment data: missing {field}.",
+            }
+
+    # Validate amount
+    try:
+        amount = Decimal(str(amount).strip())
+
+    except (InvalidOperation, TypeError, ValueError):
+        logger.warning(
+            "Rejected M-Pesa payment: invalid amount."
+        )
+        return {
+            "success": False,
+            "message": "Invalid payment amount.",
+        }
+
+    if not amount.is_finite() or amount <= 0:
+        logger.warning(
+            "Rejected M-Pesa payment: amount must be positive."
+        )
+        return {
+            "success": False,
+            "message": "Invalid payment amount.",
+        }
+
+    # Normalize required string inputs
+    receipt_number = str(receipt_number).strip()
+    account_reference = str(account_reference).strip()
+    phone_number = str(phone_number).strip()
 
     # Prevent duplicate M-Pesa transactions
     if MpesaTransaction.objects.filter(
@@ -372,6 +419,34 @@ def process_payment_transaction(
                 transaction_reference=receipt_number,
             )
 
+        except DuplicateHotspotPaymentError as exc:
+
+            mpesa_transaction.processing_status = "reconciliation"
+            mpesa_transaction.processed_at = timezone.now()
+            mpesa_transaction.save(
+                update_fields=[
+                    "processing_status",
+                    "processed_at",
+                ]
+            )
+
+            logger.warning(
+                "Additional M-Pesa payment requires reconciliation. "
+                "Receipt: %s, Purchase ID: %s, Amount: %s",
+                receipt_number,
+                purchase.id,
+                amount,
+            )
+
+            return {
+                "success": False,
+                "payment_type": "hotspot",
+                "message": str(exc),
+                "reconciliation_required": True,
+                "transaction_id": mpesa_transaction.id,
+                "purchase_id": purchase.id,
+            }
+
         except PurchaseServiceError as exc:
 
             mpesa_transaction.processing_status = "failed"
@@ -432,45 +507,61 @@ def process_payment_transaction(
         "transaction_id": mpesa_transaction.id,
     }
 
-#Payload Parser
+# Payload Parser
 def extract_mpesa_data(payload):
 
+    if not isinstance(payload, dict):
+        logger.warning(
+            "Invalid M-Pesa payload: expected a dictionary."
+        )
+        return None
+
     try:
+        receipt_number = payload.get("TransID")
+        account_reference = payload.get("BillRefNumber")
+        phone_number = payload.get("MSISDN")
+        amount = payload.get("TransAmount")
 
-        receipt_number = payload.get(
-            "TransID"
-        )
+        # Validate required fields
+        required_values = [
+            receipt_number,
+            account_reference,
+            phone_number,
+            amount,
+        ]
 
-        account_reference = payload.get(
-            "BillRefNumber"
-        )
+        if any(
+            value is None or not str(value).strip()
+            for value in required_values
+        ):
+            logger.warning(
+                "Invalid M-Pesa payload: missing required fields."
+            )
+            return None
 
-        phone_number = payload.get(
-            "MSISDN"
-        )
+        # Validate transaction amount
+        decimal_amount = Decimal(str(amount).strip())
 
-        amount = payload.get(
-            "TransAmount"
-        )
+        if (
+            not decimal_amount.is_finite()
+            or decimal_amount <= 0
+        ):
+            logger.warning(
+                "Invalid M-Pesa payload: amount must be positive."
+            )
+            return None
 
         return {
-
-            "receipt_number": receipt_number,
-
-            "account_reference": account_reference,
-
-            "phone_number": str(
-                phone_number
-            ),
-
-            "amount": amount
+            "receipt_number": str(receipt_number).strip(),
+            "account_reference": str(account_reference).strip(),
+            "phone_number": str(phone_number).strip(),
+            "amount": str(amount).strip(),
         }
 
-    except Exception as e:
-
-        print(
-            f"Failed to parse payload: {e}"
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        logger.warning(
+            "Failed to parse M-Pesa payload: %s",
+            exc,
         )
-
         return None
-    
+
