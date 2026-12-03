@@ -1,5 +1,6 @@
 import json
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
+from django.db.models.deletion import ProtectedError
 from datetime import timedelta
 from unittest.mock import patch
 from django.urls import reverse
@@ -13,6 +14,9 @@ from clients.models import (
     Payment,
     MpesaTransaction,
     StkPushRequest,
+    NetworkDevice,
+    NetworkDeviceType,
+    NetworkDeviceVendor,
 )
 
 from hotspot.models import (
@@ -1499,7 +1503,6 @@ class MpesaPaymentProcessingTests(TestCase):
             MpesaTransaction.objects.count(),
             0,
         )
-
 
 class HotspotVoucherRedemptionTests(TestCase):
 
@@ -3209,6 +3212,98 @@ class HotspotDeviceHandoffTests(TestCase):
             handoff.hotspot_server,
             "nexavo-hotspot-1",
         )
+
+
+class HotspotNetworkDeviceRelationshipTests(TestCase):
+    """
+    Tests the relationship between a trusted Hotspot device
+    and its corresponding managed network device.
+
+    One HotspotNetworkDevice represents one physical router
+    already registered as a NetworkDevice.
+    """
+
+    def setUp(self):
+        self.location = HotspotLocation.objects.create(
+            name="Nexavo Main Hotspot",
+            description="Main CCR2004 Hotspot location",
+            address="Nexavo Main Location",
+        )
+
+        self.router = NetworkDevice.objects.create(
+            identifier="NEXAVO-CCR2004",
+            name="Nexavo Core Router",
+            device_type=NetworkDeviceType.ROUTER,
+            vendor=NetworkDeviceVendor.MIKROTIK,
+        )
+
+    def create_hotspot_device(
+        self,
+        identifier="H-NXV-CCR2004",
+        name="Nexavo CCR2004 Hotspot",
+        network_device=None,
+    ):
+        return HotspotNetworkDevice.objects.create(
+            identifier=identifier,
+            name=name,
+            location=self.location,
+            secret_hash="test-secret-hash",
+            network_device=network_device,
+        )
+
+    def test_hotspot_device_can_be_associated_with_network_device(self):
+        hotspot_device = self.create_hotspot_device(
+            network_device=self.router,
+        )
+
+        hotspot_device.refresh_from_db()
+
+        self.assertEqual(
+            hotspot_device.network_device,
+            self.router,
+        )
+
+    def test_network_device_exposes_related_hotspot_device(self):
+        hotspot_device = self.create_hotspot_device(
+            network_device=self.router,
+        )
+
+        self.assertEqual(
+            self.router.hotspot_device,
+            hotspot_device,
+        )
+
+    def test_network_device_cannot_be_assigned_to_two_hotspot_devices(
+        self,
+    ):
+        self.create_hotspot_device(
+            identifier="H-NXV-CCR2004",
+            network_device=self.router,
+        )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.create_hotspot_device(
+                    identifier="H-NXV-CCR2004-SECOND",
+                    name="Second Hotspot Identity",
+                    network_device=self.router,
+                )
+
+    def test_hotspot_device_can_exist_without_network_device(self):
+        hotspot_device = self.create_hotspot_device()
+
+        self.assertIsNone(
+            hotspot_device.network_device,
+        )
+
+    def test_associated_network_device_cannot_be_deleted(self):
+        self.create_hotspot_device(
+            network_device=self.router,
+        )
+
+        with self.assertRaises(ProtectedError):
+            self.router.delete()
+
 
 class HotspotNetworkDeviceServiceTests(TestCase):
     def setUp(self):

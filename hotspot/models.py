@@ -59,6 +59,14 @@ class HotspotNetworkDevice(models.Model):
         related_name="network_devices",
     )
 
+    network_device = models.OneToOneField(
+        "clients.NetworkDevice",
+        on_delete=models.PROTECT,
+        related_name="hotspot_device",
+        null=True,
+        blank=True,
+    )
+
     secret_hash = models.CharField(
         max_length=128,
         editable=False,
