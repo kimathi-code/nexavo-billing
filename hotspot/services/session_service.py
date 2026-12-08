@@ -1,3 +1,7 @@
+
+from datetime import timedelta
+
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -28,9 +32,11 @@ def start_session(
     username: str | None = None,
 ) -> HotspotSession:
     """
-    Start a Hotspot session for an active voucher.
+    Start or reuse a Hotspot session for an active voucher.
 
     The supplied MAC address must match the MAC bound to the voucher.
+    A recent active session is reused. A stale session is closed before
+    a replacement session is created.
     """
 
     if not isinstance(voucher, HotspotVoucher):
@@ -97,16 +103,58 @@ def start_session(
             )
 
         else:
-            session = HotspotSession.objects.create(
+            stale_timeout = timedelta(
+                seconds=settings.HOTSPOT_SESSION_STALE_TIMEOUT
+            )
+
+            active_session = (
+                HotspotSession.objects
+                .select_for_update()
+                .filter(
+                    voucher=locked_voucher,
+                    ended_at__isnull=True,
+                )
+                .first()
+            )
+
+            if active_session is not None:
+                if active_session.mac_address != normalized_mac:
+                    raise SessionStartError(
+                        "An active session exists for this voucher "
+                        "with a different MAC address."
+                    )
+
+                last_activity = (
+                    active_session.last_seen
+                    or active_session.started_at
+                )
+
+                if now - last_activity <= stale_timeout:
+                    active_session.last_seen = now
+
+                    active_session.save(
+                        update_fields=["last_seen"]
+                    )
+
+                    return active_session
+
+                # Close the stale session while preserving its counters.
+                active_session.ended_at = now
+
+                active_session.save(
+                    update_fields=["ended_at"]
+                )
+
+            # No active session exists, or the previous one was stale.
+            return HotspotSession.objects.create(
                 voucher=locked_voucher,
                 location=location,
                 username=username,
                 mac_address=normalized_mac,
                 ip_address=ip_address,
                 started_at=now,
+                last_seen=now,
             )
-
-            return session
 
     if expired:
         raise SessionStartError(
@@ -155,11 +203,13 @@ def record_session_usage(
 
         locked_session.bytes_in = bytes_in
         locked_session.bytes_out = bytes_out
+        locked_session.last_seen = timezone.now()
 
         locked_session.save(
             update_fields=[
                 "bytes_in",
                 "bytes_out",
+                "last_seen",
             ]
         )
 
@@ -211,12 +261,15 @@ def end_session(
         if bytes_out is not None:
             locked_session.bytes_out = bytes_out
 
-        locked_session.ended_at = timezone.now()
+        now = timezone.now()
+        locked_session.ended_at = now
+        locked_session.last_seen = now
 
         locked_session.save(
             update_fields=[
                 "bytes_in",
                 "bytes_out",
+                "last_seen",
                 "ended_at",
             ]
         )

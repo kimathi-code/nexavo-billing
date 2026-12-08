@@ -417,6 +417,20 @@ class HotspotVoucher(models.Model):
         if self.bound_mac:
             self.bound_mac = self.normalize_mac(self.bound_mac)
 
+        # Protect an existing voucher's original MAC binding.
+        if self.pk:
+            original_mac = (
+                type(self).objects
+                .filter(pk=self.pk)
+                .values_list("bound_mac", flat=True)
+                .first()
+            )
+
+            if original_mac and self.bound_mac != original_mac:
+                raise ValidationError(
+                    "A voucher's bound MAC address cannot be changed or cleared."
+                )
+
         self.full_clean()
 
         super().save(*args, **kwargs)
@@ -579,6 +593,11 @@ class HotspotSession(models.Model):
 
     started_at = models.DateTimeField()
 
+    last_seen = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
     ended_at = models.DateTimeField(
         blank=True,
         null=True
@@ -600,6 +619,14 @@ class HotspotSession(models.Model):
         ordering = ["-started_at"]
         verbose_name = "Hotspot Session"
         verbose_name_plural = "Hotspot Sessions"
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=["voucher"],
+                condition=models.Q(ended_at__isnull=True),
+                name="unique_active_hotspot_session_per_voucher",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.voucher.code} - {self.mac_address}"

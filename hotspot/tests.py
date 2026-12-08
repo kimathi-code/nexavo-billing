@@ -1,10 +1,11 @@
 import json
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from datetime import timedelta
 from unittest.mock import patch
 from django.urls import reverse
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from io import StringIO
 from django.core.management import call_command
@@ -199,6 +200,73 @@ class HotspotVoucherServiceTests(TestCase):
         self.assertEqual(result.pk, voucher.pk)
         self.assertEqual(result.status, "active")
 
+
+    def test_bound_mac_cannot_be_changed(self):
+        voucher = generate_voucher(self.plan)
+
+        activated = activate_voucher(
+            voucher,
+            "AA:BB:CC:DD:EE:FF",
+        )
+
+        activated.bound_mac = "11:22:33:44:55:66"
+
+        with self.assertRaises(ValidationError):
+            activated.save()
+
+    def test_bound_mac_cannot_be_cleared(self):
+        voucher = generate_voucher(self.plan)
+
+        activated = activate_voucher(
+            voucher,
+            "AA:BB:CC:DD:EE:FF",
+        )
+
+        activated.bound_mac = None
+
+        with self.assertRaises(ValidationError):
+            activated.save()
+
+    def test_expired_voucher_mac_cannot_be_changed(self):
+        voucher = generate_voucher(self.plan)
+
+        activated = activate_voucher(
+            voucher,
+            "AA:BB:CC:DD:EE:FF",
+        )
+
+        activated.expires_at = timezone.now() - timedelta(
+            minutes=1
+        )
+        activated.save(
+            update_fields=["expires_at", "updated_at"]
+        )
+
+        expire_voucher_if_needed(activated)
+
+        activated.refresh_from_db()
+        activated.bound_mac = "11:22:33:44:55:66"
+
+        with self.assertRaises(ValidationError):
+            activated.save()
+
+    def test_disabled_voucher_retains_bound_mac(self):
+        voucher = generate_voucher(self.plan)
+
+        activated = activate_voucher(
+            voucher,
+            "AA:BB:CC:DD:EE:FF",
+        )
+
+        disabled = disable_voucher(activated)
+
+        self.assertEqual(disabled.status, "disabled")
+        self.assertEqual(
+            disabled.bound_mac,
+            "AA:BB:CC:DD:EE:FF",
+        )
+
+
     def test_generated_voucher_is_rejected(self):
         voucher = generate_voucher(self.plan)
 
@@ -286,6 +354,30 @@ class HotspotVoucherServiceTests(TestCase):
             expired.status,
             "expired",
         )
+
+    def test_same_mac_can_activate_new_voucher_after_previous_expires(self):
+        mac_address = "AA:BB:CC:DD:EE:FF"
+
+        # Activate the first voucher.
+        first_voucher = generate_voucher(self.plan)
+        first_voucher = activate_voucher(first_voucher, mac_address)
+
+        # Expire the first voucher.
+        first_voucher.expires_at = timezone.now() - timedelta(minutes=1)
+        first_voucher.save(update_fields=["expires_at", "updated_at"])
+
+        expire_voucher_if_needed(first_voucher)
+        first_voucher.refresh_from_db()
+
+        self.assertEqual(first_voucher.status, "expired")
+        self.assertEqual(first_voucher.bound_mac, mac_address)
+
+        # Generate and activate a completely new voucher using the same MAC.
+        second_voucher = generate_voucher(self.plan)
+        second_voucher = activate_voucher(second_voucher, mac_address)
+
+        self.assertEqual(second_voucher.status, "active")
+        self.assertEqual(second_voucher.bound_mac, mac_address)
 
 class HotspotVoucherExpiryCommandTests(TestCase):
 
@@ -1813,6 +1905,275 @@ class HotspotSessionServiceTests(TestCase):
             HotspotSession.objects.count(),
             0,
         )
+
+    def test_generated_voucher_cannot_start_session(self):
+        voucher = generate_voucher(self.plan)
+
+        with self.assertRaises(SessionStartError):
+            start_session(
+                voucher=voucher,
+                location=self.location,
+                mac_address="AA:BB:CC:DD:EE:FF",
+            )
+
+        self.assertEqual(HotspotSession.objects.count(), 0)
+
+    def test_disabled_voucher_cannot_start_session(self):
+        self.voucher.status = "disabled"
+        self.voucher.save(update_fields=["status", "updated_at"])
+
+        with self.assertRaises(SessionStartError):
+            start_session(
+                voucher=self.voucher,
+                location=self.location,
+                mac_address="AA:BB:CC:DD:EE:FF",
+            )
+
+        self.assertEqual(HotspotSession.objects.count(), 0)
+
+    def test_invalid_mac_cannot_start_session(self):
+        with self.assertRaises(SessionStartError):
+            start_session(
+                voucher=self.voucher,
+                location=self.location,
+                mac_address="INVALID-MAC",
+            )
+
+        self.assertEqual(HotspotSession.objects.count(), 0)
+
+    def test_negative_final_usage_is_rejected(self):
+        session = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        with self.assertRaises(SessionUpdateError):
+            end_session(
+                session,
+                bytes_in=-1,
+                bytes_out=1000,
+            )
+
+        session.refresh_from_db()
+
+        self.assertIsNone(session.ended_at)
+        self.assertEqual(session.bytes_in, 0)
+        self.assertEqual(session.bytes_out, 0)
+
+
+    def test_start_session_reuses_existing_active_session(self):
+        existing = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+            ip_address="10.20.30.40",
+            username="NXV-HS-TEST",
+        )
+
+        reused = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+            ip_address="10.20.30.40",
+            username="NXV-HS-TEST",
+        )
+
+        self.assertEqual(reused.pk, existing.pk)
+        self.assertEqual(
+            HotspotSession.objects.filter(
+                voucher=self.voucher,
+                ended_at__isnull=True,
+            ).count(),
+            1,
+        )
+
+    def test_stale_session_is_closed_before_new_session_starts(self):
+        old_session = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        old_session.last_seen = timezone.now() - timedelta(minutes=10)
+        old_session.bytes_in = 50000
+        old_session.bytes_out = 100000
+        old_session.save(
+            update_fields=["last_seen", "bytes_in", "bytes_out"]
+        )
+
+        new_session = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        old_session.refresh_from_db()
+
+        self.assertIsNotNone(old_session.ended_at)
+        self.assertNotEqual(new_session.pk, old_session.pk)
+        self.assertEqual(old_session.bytes_in, 50000)
+        self.assertEqual(old_session.bytes_out, 100000)
+
+        self.assertEqual(
+            HotspotSession.objects.filter(
+                voucher=self.voucher,
+                ended_at__isnull=True,
+            ).count(),
+            1,
+        )
+
+    def test_database_rejects_second_active_session_for_voucher(self):
+        start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                HotspotSession.objects.create(
+                    voucher=self.voucher,
+                    location=self.location,
+                    mac_address="AA:BB:CC:DD:EE:FF",
+                    started_at=timezone.now(),
+                )
+
+
+    def test_activated_voucher_can_start_session_when_plan_is_inactive(self):
+        self.plan.active = False
+        self.plan.save(update_fields=["active"])
+
+        session = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        self.assertIsNotNone(session.pk)
+        self.assertIsNone(session.ended_at)
+
+
+    def test_new_session_initializes_last_seen(self):
+        session = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        self.assertIsNotNone(session.last_seen)
+        self.assertEqual(session.last_seen, session.started_at)
+
+    def test_reusing_session_updates_last_seen(self):
+        existing = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        previous_seen = timezone.now() - timedelta(minutes=2)
+
+        HotspotSession.objects.filter(pk=existing.pk).update(
+            last_seen=previous_seen
+        )
+
+        reused = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        self.assertEqual(reused.pk, existing.pk)
+        self.assertGreater(reused.last_seen, previous_seen)
+
+    def test_record_session_usage_updates_last_seen(self):
+        session = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        previous_seen = timezone.now() - timedelta(minutes=2)
+
+        HotspotSession.objects.filter(pk=session.pk).update(
+            last_seen=previous_seen
+        )
+
+        updated = record_session_usage(
+            session,
+            bytes_in=5000,
+            bytes_out=12000,
+        )
+
+        self.assertGreater(updated.last_seen, previous_seen)
+
+    def test_recent_legacy_session_without_last_seen_is_reused(self):
+        session = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        HotspotSession.objects.filter(pk=session.pk).update(
+            last_seen=None,
+            started_at=timezone.now() - timedelta(minutes=2),
+        )
+
+        reused = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        self.assertEqual(reused.pk, session.pk)
+        self.assertIsNotNone(reused.last_seen)
+
+    @override_settings(HOTSPOT_SESSION_STALE_TIMEOUT=120)
+    def test_session_staleness_uses_configured_timeout(self):
+        session = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        HotspotSession.objects.filter(pk=session.pk).update(
+            last_seen=timezone.now() - timedelta(seconds=180)
+        )
+
+        new_session = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        session.refresh_from_db()
+
+        self.assertIsNotNone(session.ended_at)
+        self.assertNotEqual(session.pk, new_session.pk)
+
+    def test_legacy_session_uses_started_at_for_staleness(self):
+        session = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        HotspotSession.objects.filter(pk=session.pk).update(
+            last_seen=None,
+            started_at=timezone.now() - timedelta(minutes=10),
+        )
+
+        new_session = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+        )
+
+        session.refresh_from_db()
+
+        self.assertIsNotNone(session.ended_at)
+        self.assertNotEqual(session.pk, new_session.pk)
+
 
 class HotspotPlansViewTests(TestCase):
 
