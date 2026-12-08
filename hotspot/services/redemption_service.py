@@ -16,10 +16,14 @@ def redeem_voucher(
     """
     Redeem a generated Hotspot voucher for the first time.
 
-    A successful redemption activates the voucher and binds it
-    to the first device MAC address.
+    A successful redemption activates the voucher and permanently
+    binds it to the first device MAC address.
 
-    Already-active vouchers are validated against the supplied MAC.
+    Already-active, expired, and disabled vouchers cannot be
+    redeemed again.
+
+    Use validate_voucher_access() to verify ongoing access
+    for an already-activated voucher.
     """
 
     if not voucher_code:

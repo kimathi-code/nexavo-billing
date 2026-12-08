@@ -76,6 +76,8 @@ MIDDLEWARE = [
 
 ROOT_URLCONF = 'isp_system.urls'
 
+HOTSPOT_SESSION_STALE_TIMEOUT = 300
+
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
