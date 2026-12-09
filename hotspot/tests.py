@@ -1754,6 +1754,99 @@ class HotspotSessionServiceTests(TestCase):
             0,
         )
 
+
+    def test_start_session_records_network_device(self):
+        network_device, _ = create_network_device(
+            identifier="hs-session-01",
+            name="NEXAVO-HOTSPOT-01",
+            location=self.location,
+        )
+
+        session = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+            network_device=network_device,
+        )
+
+        self.assertEqual(
+            session.network_device,
+            network_device,
+        )
+
+    def test_start_session_rejects_network_device_from_different_location(
+        self,
+    ):
+        another_location = HotspotLocation.objects.create(
+            name="Another Hotspot",
+            address="Another Address",
+        )
+
+        network_device, _ = create_network_device(
+            identifier="hs-session-02",
+            name="NEXAVO-HOTSPOT-02",
+            location=another_location,
+        )
+
+        with self.assertRaises(SessionStartError):
+            start_session(
+                voucher=self.voucher,
+                location=self.location,
+                mac_address="AA:BB:CC:DD:EE:FF",
+                network_device=network_device,
+            )
+
+        self.assertEqual(
+            HotspotSession.objects.count(),
+            0,
+        )
+
+    def test_session_cannot_be_reused_by_a_different_network_device(
+        self,
+    ):
+        first_device, _ = create_network_device(
+            identifier="hs-session-03",
+            name="NEXAVO-HOTSPOT-03",
+            location=self.location,
+        )
+
+        second_device, _ = create_network_device(
+            identifier="hs-session-04",
+            name="NEXAVO-HOTSPOT-04",
+            location=self.location,
+        )
+
+        existing_session = start_session(
+            voucher=self.voucher,
+            location=self.location,
+            mac_address="AA:BB:CC:DD:EE:FF",
+            network_device=first_device,
+        )
+
+        with self.assertRaises(SessionStartError):
+            start_session(
+                voucher=self.voucher,
+                location=self.location,
+                mac_address="AA:BB:CC:DD:EE:FF",
+                network_device=second_device,
+            )
+
+        existing_session.refresh_from_db()
+
+        self.assertEqual(
+            existing_session.network_device,
+            first_device,
+        )
+
+        self.assertEqual(
+            HotspotSession.objects.filter(
+                voucher=self.voucher,
+                ended_at__isnull=True,
+            ).count(),
+            1,
+        )
+
+
     def test_start_session_with_wrong_mac_is_rejected(self):
         with self.assertRaises(SessionStartError):
             start_session(
@@ -3965,6 +4058,11 @@ class HotspotNetworkHandoffEndpointTests(TestCase):
         self.assertEqual(
             result["session"].location,
             self.location,
+        )
+
+        self.assertEqual(
+            result["session"].network_device,
+            self.network_device,
         )
 
         handoff = HotspotDeviceHandoff.objects.get(

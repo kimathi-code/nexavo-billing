@@ -234,6 +234,7 @@ def process_network_handoff(
             mac_address,
             ip_address=ip_address,
             username=username,
+            network_device=network_device,
         )
 
         locked_handoff.status = (

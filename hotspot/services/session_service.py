@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from hotspot.models import (
     HotspotLocation,
+    HotspotNetworkDevice,
     HotspotSession,
     HotspotVoucher,
 )
@@ -24,19 +25,21 @@ class SessionUpdateError(SessionServiceError):
     """Raised when a Hotspot session cannot be updated."""
 
 
+
 def start_session(
     voucher: HotspotVoucher,
     location: HotspotLocation,
     mac_address: str,
     ip_address: str | None = None,
     username: str | None = None,
+    network_device: HotspotNetworkDevice | None = None,
 ) -> HotspotSession:
     """
     Start or reuse a Hotspot session for an active voucher.
 
     The supplied MAC address must match the MAC bound to the voucher.
-    A recent active session is reused. A stale session is closed before
-    a replacement session is created.
+    A recent active session is reused only by the same network device.
+    A stale session is closed before a replacement session is created.
     """
 
     if not isinstance(voucher, HotspotVoucher):
@@ -48,6 +51,23 @@ def start_session(
         raise TypeError(
             "location must be a HotspotLocation instance."
         )
+
+    if network_device is not None:
+        if not isinstance(network_device, HotspotNetworkDevice):
+            raise TypeError(
+                "network_device must be a HotspotNetworkDevice instance."
+            )
+
+        if not network_device.active:
+            raise SessionStartError(
+                f"Network device '{network_device.identifier}' is inactive."
+            )
+
+        if network_device.location_id != location.pk:
+            raise SessionStartError(
+                "Network device location does not match "
+                "the supplied Hotspot location."
+            )
 
     if not location.active:
         raise SessionStartError(
@@ -124,6 +144,16 @@ def start_session(
                         "with a different MAC address."
                     )
 
+                # A router cannot reuse a session owned by another
+                # router, and cannot claim an unassigned legacy session.
+                if active_session.network_device_id != (
+                    network_device.pk if network_device is not None else None
+                ):
+                    raise SessionStartError(
+                        "An active session exists for this voucher "
+                        "and belongs to a different network device."
+                    )
+
                 last_activity = (
                     active_session.last_seen
                     or active_session.started_at
@@ -149,6 +179,7 @@ def start_session(
             return HotspotSession.objects.create(
                 voucher=locked_voucher,
                 location=location,
+                network_device=network_device,
                 username=username,
                 mac_address=normalized_mac,
                 ip_address=ip_address,

@@ -576,6 +576,14 @@ class HotspotSession(models.Model):
         related_name="sessions"
     )
 
+    network_device = models.ForeignKey(
+        HotspotNetworkDevice,
+        on_delete=models.PROTECT,
+        related_name="sessions",
+        null=True,
+        blank=True,
+    )
+
     username = models.CharField(
         max_length=100,
         blank=True,
