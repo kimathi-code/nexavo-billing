@@ -4204,3 +4204,90 @@ class HotspotNetworkHandoffEndpointTests(TestCase):
         self.assertIsNone(
             self.purchase.voucher.bound_mac,
         )
+
+
+
+class HotspotNetworkHeartbeatEndpointTests(TestCase):
+    def setUp(self):
+        self.location = HotspotLocation.objects.create(
+            name="Nexavo Heartbeat Test Location",
+            description="Heartbeat endpoint test",
+            address="CBD",
+        )
+
+        self.network_device, self.credential = (
+            create_network_device(
+                identifier="hs-heartbeat-01",
+                name="NEXAVO-HEARTBEAT-01",
+                location=self.location,
+            )
+        )
+
+        self.url = reverse("hotspot:network_heartbeat")
+        self.authorization_header = (
+            f"Bearer {self.credential}"
+        )
+
+    def test_authenticated_device_heartbeat_updates_last_seen(self):
+        self.assertIsNone(self.network_device.last_seen_at)
+
+        response = self.client.post(
+            self.url,
+            HTTP_AUTHORIZATION=self.authorization_header,
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        self.network_device.refresh_from_db()
+
+        self.assertIsNotNone(self.network_device.last_seen_at)
+
+        response_data = response.json()
+
+        self.assertTrue(response_data["success"])
+        self.assertEqual(response_data["status"], "online")
+        self.assertEqual(
+            response_data["device"],
+            self.network_device.identifier,
+        )
+        self.assertEqual(
+            response_data["last_seen_at"],
+            self.network_device.last_seen_at.isoformat(),
+        )
+
+        # A router heartbeat must not create subscriber sessions.
+        self.assertEqual(
+            HotspotSession.objects.filter(
+                network_device=self.network_device
+            ).count(),
+            0,
+        )
+
+    def test_heartbeat_without_authorization_returns_401(self):
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_heartbeat_with_invalid_credentials_returns_401(self):
+        response = self.client.post(
+            self.url,
+            HTTP_AUTHORIZATION="Bearer nxd_invalid.invalid",
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_inactive_network_device_cannot_send_heartbeat(self):
+        self.network_device.active = False
+        self.network_device.save(update_fields=["active"])
+
+        response = self.client.post(
+            self.url,
+            HTTP_AUTHORIZATION=self.authorization_header,
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_get_request_is_not_allowed(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 405)

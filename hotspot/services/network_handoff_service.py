@@ -10,7 +10,7 @@ from hotspot.services.device_handoff_service import (
     verify_device_handoff_token,
 )
 from hotspot.services.network_device_service import (
-    authenticate_network_device,
+    authenticate_network_device_from_header,
     record_network_device_seen,
 )
 from hotspot.services.redemption_service import redeem_voucher
@@ -30,65 +30,26 @@ class NetworkHandoffValidationError(NetworkHandoffError):
     """Raised when a handoff request is invalid."""
 
 
-def _extract_bearer_credential(authorization_header):
-    """
-    Extract a network-device bearer credential from an
-    Authorization header.
-
-    Expected format:
-
-        Authorization: Bearer nxd_...
-    """
-
-    if not authorization_header:
-        return None
-
-    parts = authorization_header.strip().split(None, 1)
-
-    if len(parts) != 2:
-        return None
-
-    scheme, credential = parts
-
-    if scheme.lower() != "bearer":
-        return None
-
-    credential = credential.strip()
-
-    if not credential:
-        return None
-
-    return credential
-
-
 def authenticate_network_handoff_request(
     authorization_header,
 ):
     """
-    Authenticate the MikroTik/network device represented by
-    an HTTP Authorization header.
-
-    Returns:
-        HotspotNetworkDevice
+    Authenticate the network device represented by an
+    HTTP Authorization header.
 
     Raises:
         NetworkHandoffAuthenticationError
     """
-
-    credential = _extract_bearer_credential(
+    device = authenticate_network_device_from_header(
         authorization_header
     )
 
-    if not credential:
-        raise NetworkHandoffAuthenticationError(
-            "Network device authorization is required."
-        )
-
-    device = authenticate_network_device(
-        credential
-    )
-
     if device is None:
+        if not authorization_header:
+            raise NetworkHandoffAuthenticationError(
+                "Network device authorization is required."
+            )
+
         raise NetworkHandoffAuthenticationError(
             "Invalid network device credentials."
         )

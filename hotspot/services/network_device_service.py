@@ -175,3 +175,31 @@ def record_network_device_seen(
     )
 
     return device
+
+
+def authenticate_network_device_from_header(authorization_header):
+    """
+    Authenticate a network device from an HTTP Bearer header.
+
+    Returns:
+        HotspotNetworkDevice if authentication succeeds, otherwise None.
+    """
+    if not authorization_header:
+        return None
+
+    parts = authorization_header.strip().split(None, 1)
+
+    if len(parts) != 2:
+        return None
+
+    scheme, credential = parts
+
+    if scheme.lower() != "bearer":
+        return None
+
+    credential = credential.strip()
+
+    if not credential:
+        return None
+
+    return authenticate_network_device(credential)

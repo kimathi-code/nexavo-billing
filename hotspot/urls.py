@@ -38,6 +38,11 @@ urlpatterns = [
         name="device_handoff",
     ),
     path(
+        "network/heartbeat/",
+        views.network_heartbeat_view,
+        name="network_heartbeat",
+    ),
+    path(
         "network/handoff/",
         views.network_handoff_view,
         name="network_handoff",

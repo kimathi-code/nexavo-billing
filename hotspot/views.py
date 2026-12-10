@@ -36,6 +36,11 @@ from .services.network_handoff_service import (
     process_network_handoff,
 )
 
+from .services.network_device_service import (
+    authenticate_network_device_from_header,
+    record_network_device_seen,
+)
+
 def _format_duration(minutes):
     """Return a human-readable duration for a time-based plan."""
     if not minutes:
@@ -304,6 +309,49 @@ def device_handoff_view(request, token):
             "purchase": purchase,
             "voucher": purchase.voucher,
         },
+    )
+
+@csrf_exempt
+def network_heartbeat_view(request):
+    """
+    Receive an authenticated heartbeat from a Nexavo
+    Hotspot network device.
+
+    This endpoint updates only the network device's
+    last_seen_at timestamp.
+    """
+    if request.method != "POST":
+        return JsonResponse(
+            {
+                "success": False,
+                "error": "POST requests are required.",
+            },
+            status=405,
+        )
+
+    network_device = authenticate_network_device_from_header(
+        request.META.get("HTTP_AUTHORIZATION")
+    )
+
+    if network_device is None:
+        return JsonResponse(
+            {
+                "success": False,
+                "error": "Invalid or missing network device credentials.",
+            },
+            status=401,
+        )
+
+    record_network_device_seen(network_device)
+
+    return JsonResponse(
+        {
+            "success": True,
+            "status": "online",
+            "device": network_device.identifier,
+            "last_seen_at": network_device.last_seen_at.isoformat(),
+        },
+        status=200,
     )
 
 @csrf_exempt
