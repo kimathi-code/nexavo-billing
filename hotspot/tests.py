@@ -82,6 +82,9 @@ from services.mpesa_service import (
     extract_mpesa_data,
 )
 
+from hotspot.services.network_device_monitoring_service import (
+    get_network_device_status,
+)
 
 class HotspotVoucherServiceTests(TestCase):
     def setUp(self):
@@ -4291,3 +4294,129 @@ class HotspotNetworkHeartbeatEndpointTests(TestCase):
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, 405)
+
+
+class HotspotNetworkDeviceMonitoringTests(TestCase):
+
+    def setUp(self):
+        self.location = HotspotLocation.objects.create(
+            name="Monitoring Test Location A",
+            address="Kiambu",
+        )
+
+        self.device, self.credential = create_network_device(
+            identifier="monitor-router-01",
+            name="MONITOR-ROUTER-01",
+            location=self.location,
+        )
+
+    def test_inactive_device_returns_disabled(self):
+        self.device.active = False
+
+        self.assertEqual(
+            get_network_device_status(self.device),
+            "disabled",
+        )
+
+    def test_device_without_heartbeat_returns_never_connected(self):
+        self.assertIsNone(self.device.last_seen_at)
+
+        self.assertEqual(
+            get_network_device_status(self.device),
+            "never_connected",
+        )
+
+    def test_recent_heartbeat_returns_online(self):
+        self.device.last_seen_at = timezone.now()
+
+        self.assertEqual(
+            get_network_device_status(self.device),
+            "online",
+        )
+
+    @override_settings(
+        HOTSPOT_NETWORK_DEVICE_OFFLINE_THRESHOLD=180
+    )
+    def test_device_exactly_at_threshold_is_online(self):
+        reference_time = timezone.now()
+
+        self.device.last_seen_at = (
+            reference_time - timedelta(seconds=180)
+        )
+
+        with patch(
+            "hotspot.services.network_device_monitoring_service.timezone.now",
+            return_value=reference_time,
+        ):
+            self.assertEqual(
+                get_network_device_status(self.device),
+                "online",
+            )
+
+    @override_settings(
+        HOTSPOT_NETWORK_DEVICE_OFFLINE_THRESHOLD=180
+    )
+    def test_device_beyond_threshold_is_offline(self):
+        self.device.last_seen_at = (
+            timezone.now() - timedelta(seconds=181)
+        )
+
+        self.assertEqual(
+            get_network_device_status(self.device),
+            "offline",
+        )
+
+    def test_routers_at_different_locations_have_independent_status(self):
+        second_location = HotspotLocation.objects.create(
+            name="Monitoring Test Location B",
+            address="Nairobi",
+        )
+
+        second_device, _ = create_network_device(
+            identifier="monitor-router-02",
+            name="MONITOR-ROUTER-02",
+            location=second_location,
+        )
+
+        self.device.last_seen_at = timezone.now()
+
+        second_device.last_seen_at = (
+            timezone.now() - timedelta(seconds=181)
+        )
+
+        self.assertEqual(
+            get_network_device_status(self.device),
+            "online",
+        )
+
+        self.assertEqual(
+            get_network_device_status(second_device),
+            "offline",
+        )
+
+        self.assertNotEqual(
+            self.device.location,
+            second_device.location,
+        )
+
+    def test_invalid_device_input_raises_type_error(self):
+        with self.assertRaises(TypeError):
+            get_network_device_status(None)
+
+    @override_settings(
+        HOTSPOT_NETWORK_DEVICE_OFFLINE_THRESHOLD=0
+    )
+    def test_invalid_offline_threshold_raises_value_error(self):
+        self.device.last_seen_at = timezone.now()
+
+        with self.assertRaises(ValueError):
+            get_network_device_status(self.device)
+
+    @override_settings(
+        HOTSPOT_NETWORK_DEVICE_OFFLINE_THRESHOLD="180"
+    )
+    def test_non_integer_offline_threshold_raises_value_error(self):
+        self.device.last_seen_at = timezone.now()
+
+        with self.assertRaises(ValueError):
+            get_network_device_status(self.device)
