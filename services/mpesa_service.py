@@ -118,13 +118,8 @@ class MpesaService:
         )
 
         logger.info(
-            "Initiating STK Push | "
-            "Account: %s | "
-            "Amount: %s | "
-            "Phone: %s",
-            account_reference,
+            "Initiating STK Push | Amount: %s",
             amount,
-            phone,
         )
 
         payload = {
@@ -142,10 +137,6 @@ class MpesaService:
         }
 
         try:
-            logger.info(
-                "STK Payload: %s",
-                payload,
-            )
 
             response = requests.post(
                 "https://sandbox.safaricom.co.ke/mpesa/stkpush/v1/processrequest",
@@ -159,8 +150,8 @@ class MpesaService:
 
         except requests.RequestException as exc:
 
-            logger.exception(
-                "Unexpected error while initiating STK Push"
+            logger.error(
+                "Unable to communicate with Daraja during STK initiation."
             )
 
             return {
@@ -173,6 +164,12 @@ class MpesaService:
         response_code = str(
             response_data.get("ResponseCode", "-1")
         )
+
+        logger.info(
+            "Daraja STK response received | ResponseCode: %s",
+            response_code,
+        )
+
         checkout_id = response_data.get(
             "CheckoutRequestID"
         )
@@ -183,11 +180,6 @@ class MpesaService:
 
         # Check if Safaricom accepted the request successfully
         if response_code == "0":
-
-            logger.info(
-                "Daraja Response: %s",
-                response_data
-            )
 
             # Create the pending database record
             stk_request = StkPushRequest.objects.create(
@@ -219,11 +211,8 @@ class MpesaService:
         else:
             # Safaricom returned an API-level error
             logger.warning(
-                "STK Push rejected by Safaricom API | "
-                "Code: %s | "
-                "Description: %s",
+                "STK Push rejected by Safaricom API | Code: %s",
                 response_code,
-                response_desc
             )
 
             stk_request = StkPushRequest.objects.create(
@@ -432,8 +421,7 @@ def process_payment_transaction(
 
             logger.warning(
                 "Additional M-Pesa payment requires reconciliation. "
-                "Receipt: %s, Purchase ID: %s, Amount: %s",
-                receipt_number,
+                "Purchase ID: %s, Amount: %s",
                 purchase.id,
                 amount,
             )
@@ -558,10 +546,8 @@ def extract_mpesa_data(payload):
             "amount": str(amount).strip(),
         }
 
-    except (InvalidOperation, TypeError, ValueError) as exc:
+    except (InvalidOperation, TypeError, ValueError):
         logger.warning(
-            "Failed to parse M-Pesa payload: %s",
-            exc,
+            "Failed to parse M-Pesa payload."
         )
         return None
-

@@ -178,3 +178,44 @@ class MpesaServiceStkPushTests(TestCase):
         )
 
         self.assertFalse(result["success"])
+
+    @patch("services.mpesa_service.requests.post")
+    @patch.object(MpesaService, "get_access_token")
+    def test_stk_push_does_not_log_sensitive_data(
+        self,
+        mock_get_access_token,
+        mock_post,
+    ):
+        mock_get_access_token.return_value = "test-access-token"
+
+        mock_response = mock_post.return_value
+        mock_response.raise_for_status.return_value = None
+        mock_response.json.return_value = {
+            "ResponseCode": "0",
+            "ResponseDescription": "Success",
+            "MerchantRequestID": "merchant-private-test",
+            "CheckoutRequestID": "checkout-private-test",
+            "DebugMarker": "DARAJA_RESPONSE_PRIVATE_SENTINEL",
+        }
+
+        service = MpesaService()
+
+        with self.assertLogs("mpesa", level="INFO") as captured:
+            result = service.initiate_stk_push(
+                amount=50,
+                phone_number="0712345678",
+                account_reference="NXV-PRIVATE-TEST",
+                transaction_description="Security logging test",
+            )
+
+        self.assertTrue(result["success"])
+
+        log_output = "\n".join(captured.output)
+
+        self.assertNotIn("254712345678", log_output)
+        self.assertNotIn("NXV-PRIVATE-TEST", log_output)
+        self.assertNotIn("Password", log_output)
+        self.assertNotIn(
+            "DARAJA_RESPONSE_PRIVATE_SENTINEL",
+            log_output,
+        )

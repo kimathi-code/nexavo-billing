@@ -363,7 +363,9 @@ def initiate_stk_push_view(request):
             status=400
         )
     except Exception as e:
-        logger.exception("Error in initiate_stk_push_view")
+        logger.error(
+            "Unexpected error while processing STK callback."
+        )
         return JsonResponse(
             {
                 "success": False,
@@ -395,8 +397,6 @@ def stk_push_callback(request):
         logger.info(
             "===== STK CALLBACK ====="
         )
-
-        logger.info(data)
 
         # Safely extract the necessary fields from the callback data
         callback = data.get(
@@ -435,8 +435,7 @@ def stk_push_callback(request):
         if not stk_request:
 
             logger.warning(
-                f"Unknown CheckoutRequestID: "
-                f"{checkout_request_id}"
+                "Received STK callback for an unknown request."
             )
 
             return JsonResponse(
@@ -466,11 +465,6 @@ def stk_push_callback(request):
                 ]
             )
 
-            logger.info(
-                f"Customer cancelled STK Push "
-                f"{checkout_request_id}"
-            )
-
             return JsonResponse(
                 {
                     "ResultCode": 0,
@@ -493,11 +487,6 @@ def stk_push_callback(request):
                     "raw_response",
                     "updated_at",
                 ]
-            )
-
-            logger.warning(
-                f"STK Push failed: "
-                f"{result_desc}"
             )
 
             return JsonResponse(
@@ -563,16 +552,15 @@ def stk_push_callback(request):
         )
 
         logger.info(
-            f"STK payment processed successfully | "
-            f"CheckoutID: {checkout_request_id} | "
-            f"Receipt: {receipt} | "
-            f"MerchantRequestID: {merchant_request_id} | "
-            f"Billing Engine Result: {result}"
+            "STK payment processing completed | "
+            "Processing successful: %s",
+            bool(result.get("success")) if isinstance(result, dict) else False,
         )
 
         logger.info(
             "===== END STK CALLBACK ====="
         )
+
         return JsonResponse(
             {
                 "ResultCode": 0,
@@ -581,8 +569,8 @@ def stk_push_callback(request):
         )
     except Exception:
 
-        logger.exception(
-            "STK Callback Error"
+        logger.error(
+            "Unexpected error while initiating STK Push."
         )
 
         return JsonResponse(
@@ -614,8 +602,6 @@ def mpesa_callback(request):
         logger.info(
             "===== M-PESA CALLBACK ====="
         )
-
-        logger.info(data)
 
         payment_data = (
             extract_mpesa_data(data)
@@ -655,7 +641,11 @@ def mpesa_callback(request):
             )
         )
 
-        logger.info(result)
+        logger.info(
+            "C2B payment processing completed | "
+            "Processing successful: %s",
+            bool(result.get("success")) if isinstance(result, dict) else False,
+        )
 
         logger.info(
             "===== END CALLBACK ====="
@@ -668,10 +658,10 @@ def mpesa_callback(request):
             }
         )
 
-    except Exception as e:
+    except Exception:
 
-        logger.exception(
-            f"Callback Error: {e}"
+        logger.error(
+            "Unexpected error while processing M-Pesa callback."
         )
 
         return JsonResponse(

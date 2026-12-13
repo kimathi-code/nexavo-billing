@@ -160,3 +160,35 @@ class MpesaCallbackViewTests(TestCase):
         )
 
         mock_process.assert_called_once()
+
+    @patch("clients.views.process_payment_transaction")
+    def test_callback_does_not_log_sensitive_data(
+        self,
+        mock_process,
+    ):
+        mock_process.return_value = {
+            "success": True,
+            "message": "CALLBACK_RESULT_PRIVATE_SENTINEL",
+        }
+
+        with self.assertLogs("mpesa", level="INFO") as captured:
+            response = self.post_payload(self.valid_payload)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["ResultCode"], 0)
+
+        log_output = "\n".join(captured.output)
+
+        self.assertNotIn("254700000001", log_output)
+        self.assertNotIn("QAB1234567", log_output)
+        self.assertNotIn("NXV-TEST-001", log_output)
+        self.assertNotIn(
+            "CALLBACK_RESULT_PRIVATE_SENTINEL",
+            log_output,
+        )
+
+        # Payment processing must still receive the original payload.
+        self.assertEqual(
+            mock_process.call_args.kwargs["payload"],
+            self.valid_payload,
+        )
