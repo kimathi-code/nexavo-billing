@@ -157,7 +157,7 @@ def purchase_view(request, plan_id):
                     return render(
                         request,
                         "hotspot/payment_waiting.html",
-                    
+
                         {
                             "purchase": purchase,
                             "stk_request": stk_result["stk_request"],

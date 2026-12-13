@@ -2511,7 +2511,7 @@ class HotspotPurchaseViewTests(TestCase):
             purchase.amount,
             10,
         )
-    
+
     @patch("hotspot.views.MpesaService.initiate_stk_push")
 
     def test_valid_purchase_initiates_stk_push(

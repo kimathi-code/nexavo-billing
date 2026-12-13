@@ -266,4 +266,3 @@ def _mark_error(connection, message: str) -> None:
             "updated_at",
         ]
     )
-

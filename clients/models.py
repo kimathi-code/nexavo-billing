@@ -729,7 +729,7 @@ class ExtensionLog(models.Model):
             f"{self.created_at}"
         )
 
-  
+
 #MIKROTIK LOG MODEL
 class MikroTikLog(models.Model):
 
