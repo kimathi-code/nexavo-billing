@@ -9,7 +9,8 @@ from .models import (
     Invoice,
     MpesaTransaction,
     StkPushRequest,
-    ExtensionLog
+    ExtensionLog,
+    NetworkDevice,
 )
 
 
@@ -238,4 +239,30 @@ class ExtensionLogAdmin(admin.ModelAdmin):
         "performed_by",
         "created_at",
     )
-  
+
+@admin.register(NetworkDevice)
+class NetworkDeviceAdmin(admin.ModelAdmin):
+    list_display = (
+        "identifier",
+        "name",
+        "device_type",
+        "vendor",
+        "active",
+        "created_at",
+    )
+
+    list_filter = (
+        "device_type",
+        "vendor",
+        "active",
+    )
+
+    search_fields = (
+        "identifier",
+        "name",
+    )
+
+    readonly_fields = (
+        "created_at",
+        "updated_at",
+    )

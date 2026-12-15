@@ -6,6 +6,7 @@ from .models import (
     HotspotVoucher,
     HotspotPurchase,
     HotspotSession,
+    HotspotNetworkDevice,
 )
 
 
@@ -83,4 +84,34 @@ class HotspotSessionAdmin(admin.ModelAdmin):
         "ip_address",
         "username",
         "voucher__code",
+    )
+
+@admin.register(HotspotNetworkDevice)
+class HotspotNetworkDeviceAdmin(admin.ModelAdmin):
+    list_display = (
+        "identifier",
+        "name",
+        "network_device",
+        "location",
+        "active",
+        "last_seen_at",
+    )
+
+    list_filter = (
+        "active",
+        "location",
+    )
+
+    search_fields = (
+        "identifier",
+        "name",
+        "network_device__identifier",
+        "network_device__name",
+        "location__name",
+    )
+
+    readonly_fields = (
+        "last_seen_at",
+        "created_at",
+        "updated_at",
     )
