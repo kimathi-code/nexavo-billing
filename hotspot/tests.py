@@ -71,6 +71,15 @@ from hotspot.services.network_device_service import (
     create_network_device,
     generate_network_device_secret,
     record_network_device_seen,
+    NetworkDeviceServiceError,
+)
+
+from hotspot.services.network_device_provisioning_service import (
+    NetworkDeviceProvisioningError,
+    NetworkDeviceAlreadyProvisionedError,
+    NetworkDeviceInactiveError,
+    NetworkDeviceProvisioningConflictError,
+    provision_hotspot_network_device,
 )
 
 from hotspot.services.device_handoff_service import (
@@ -3962,6 +3971,167 @@ class HotspotNetworkDeviceServiceTests(TestCase):
 
         self.assertIsNotNone(
             device.last_seen_at,
+        )
+
+
+class HotspotNetworkDeviceProvisioningServiceTests(TestCase):
+    def setUp(self):
+        self.location = HotspotLocation.objects.create(
+            name="Nexavo Provisioning Test",
+            description="Provisioning service test location",
+            address="Gachie",
+        )
+
+        self.network_device = NetworkDevice.objects.create(
+            identifier="NEXAVO-TEST-CCR",
+            name="NEXAVO TEST CCR2004",
+            device_type=NetworkDeviceType.ROUTER,
+            vendor=NetworkDeviceVendor.MIKROTIK,
+        )
+
+    def provision(self, **overrides):
+        defaults = {
+            "network_device": self.network_device,
+            "identifier": "H-NXV-TEST-CCR",
+            "name": "NEXAVO TEST HOTSPOT CCR2004",
+            "location": self.location,
+        }
+        defaults.update(overrides)
+
+        return provision_hotspot_network_device(**defaults)
+
+    def test_successful_provisioning_creates_linked_hotspot_device(self):
+        hotspot_device, credential = self.provision()
+
+        self.assertIsInstance(
+            hotspot_device,
+            HotspotNetworkDevice,
+        )
+
+        self.assertEqual(
+            hotspot_device.network_device,
+            self.network_device,
+        )
+
+        self.assertEqual(
+            hotspot_device.identifier,
+            "h-nxv-test-ccr",
+        )
+
+        self.assertEqual(
+            hotspot_device.location,
+            self.location,
+        )
+
+        self.assertTrue(hotspot_device.active)
+        self.assertTrue(hotspot_device.secret_hash)
+        self.assertNotEqual(hotspot_device.secret_hash, credential)
+
+        self.assertEqual(
+            HotspotNetworkDevice.objects.filter(
+                network_device=self.network_device
+            ).count(),
+            1,
+        )
+
+    def test_generated_credential_authenticates_provisioned_device(self):
+        hotspot_device, credential = self.provision()
+
+        authenticated = authenticate_network_device(credential)
+
+        self.assertIsNotNone(authenticated)
+        self.assertEqual(authenticated.pk, hotspot_device.pk)
+
+    def test_already_provisioned_network_device_is_rejected(self):
+        self.provision()
+
+        with self.assertRaises(
+            NetworkDeviceAlreadyProvisionedError
+        ):
+            self.provision(identifier="H-NXV-SECOND-CCR")
+
+        self.assertEqual(
+            HotspotNetworkDevice.objects.filter(
+                network_device=self.network_device
+            ).count(),
+            1,
+        )
+
+    def test_inactive_network_device_cannot_be_provisioned(self):
+        self.network_device.active = False
+        self.network_device.save(update_fields=["active"])
+
+        with self.assertRaises(NetworkDeviceInactiveError):
+            self.provision()
+
+        self.assertFalse(
+            HotspotNetworkDevice.objects.filter(
+                network_device=self.network_device
+            ).exists()
+        )
+
+    def test_duplicate_hotspot_identifier_is_rejected(self):
+        create_network_device(
+            identifier="H-NXV-TEST-CCR",
+            name="Existing Hotspot Device",
+            location=self.location,
+        )
+
+        with self.assertRaises(
+            NetworkDeviceProvisioningConflictError
+        ):
+            self.provision()
+
+        self.assertFalse(
+            HotspotNetworkDevice.objects.filter(
+                network_device=self.network_device
+            ).exists()
+        )
+
+    def test_unsaved_network_device_is_rejected(self):
+        unsaved_device = NetworkDevice(
+            identifier="UNSAVED-CCR",
+            name="Unsaved Router",
+            device_type=NetworkDeviceType.ROUTER,
+            vendor=NetworkDeviceVendor.MIKROTIK,
+        )
+
+        with self.assertRaises(NetworkDeviceProvisioningError):
+            self.provision(network_device=unsaved_device)
+
+    def test_unsaved_location_is_rejected(self):
+        unsaved_location = HotspotLocation(
+            name="Unsaved Location",
+            address="Gachie",
+        )
+
+        with self.assertRaises(NetworkDeviceProvisioningError):
+            self.provision(location=unsaved_location)
+
+    def test_empty_identifier_is_rejected(self):
+        with self.assertRaises(NetworkDeviceServiceError):
+            self.provision(identifier="   ")
+
+    def test_empty_name_is_rejected(self):
+        with self.assertRaises(NetworkDeviceServiceError):
+            self.provision(name="   ")
+
+    def test_provisioning_rolls_back_if_creation_fails(self):
+        def create_then_fail(**kwargs):
+            create_network_device(**kwargs)
+            raise RuntimeError("Simulated provisioning failure")
+
+        with patch(
+            "hotspot.services.network_device_provisioning_service.create_network_device",
+            side_effect=create_then_fail,
+        ):
+            with self.assertRaises(RuntimeError):
+                self.provision()
+
+        self.assertFalse(
+            HotspotNetworkDevice.objects.filter(
+                network_device=self.network_device
+            ).exists()
         )
 
 
