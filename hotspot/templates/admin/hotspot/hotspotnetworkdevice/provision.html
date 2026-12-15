@@ -1,0 +1,77 @@
+
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+
+{% if credential %}
+    <h2>Hotspot device successfully provisioned</h2>
+
+    <p>
+        The Hotspot device has been linked to the general network device.
+    </p>
+
+    <table>
+        <tr>
+            <th>General device</th>
+            <td>{{ device.network_device }}</td>
+        </tr>
+        <tr>
+            <th>Hotspot identifier</th>
+            <td>{{ device.identifier }}</td>
+        </tr>
+        <tr>
+            <th>Hotspot name</th>
+            <td>{{ device.name }}</td>
+        </tr>
+        <tr>
+            <th>Location</th>
+            <td>{{ device.location }}</td>
+        </tr>
+    </table>
+
+    <h3>Device authentication credential</h3>
+
+    <p>
+        <strong>Important:</strong>
+        Copy and securely store this credential now.
+        It will not be retrievable from the database later.
+    </p>
+
+    <p>
+        <code>{{ credential }}</code>
+    </p>
+
+    <p>
+        Configure this credential on the physical MikroTik device
+        when we implement its heartbeat script.
+    </p>
+
+    <a href="{% url 'admin:hotspot_hotspotnetworkdevice_changelist' %}"
+       class="button">
+        Return to Hotspot devices
+    </a>
+
+{% else %}
+
+    <h2>Provision an existing network device for Hotspot</h2>
+
+    <p>
+        This creates a Hotspot device linked to an existing
+        general network device.
+    </p>
+
+    <form method="post">
+        {% csrf_token %}
+
+        {{ form.as_p }}
+
+        <div class="submit-row">
+            <input type="submit"
+                   value="Provision device"
+                   class="default">
+        </div>
+    </form>
+
+{% endif %}
+
+{% endblock %}

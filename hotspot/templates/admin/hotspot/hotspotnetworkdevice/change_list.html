@@ -1,0 +1,14 @@
+{% extends "admin/change_list.html" %}
+
+{% block object-tools-items %}
+    {% if perms.hotspot.add_hotspotnetworkdevice %}
+        <li>
+            <a href="{% url 'admin:hotspot_hotspotnetworkdevice_provision' %}"
+               class="addlink">
+                Provision Hotspot device
+            </a>
+        </li>
+    {% endif %}
+
+    {{ block.super }}
+{% endblock %}

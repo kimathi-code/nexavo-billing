@@ -139,18 +139,28 @@ class HotspotNetworkDeviceAdminTests(SimpleTestCase):
             ),
         )
 
-    def test_hotspot_network_device_timestamps_are_read_only(self):
+    def test_hotspot_network_device_fields_are_read_only(self):
         registered_admin = admin.site._registry[
             HotspotNetworkDevice
         ]
 
-        self.assertEqual(
-            registered_admin.readonly_fields,
-            (
-                "last_seen_at",
-                "created_at",
-                "updated_at",
-            ),
+        readonly_fields = registered_admin.get_readonly_fields(
+            None
+        )
+
+        self.assertIn("network_device", readonly_fields)
+        self.assertIn("last_seen_at", readonly_fields)
+        self.assertIn("created_at", readonly_fields)
+        self.assertIn("updated_at", readonly_fields)
+
+
+    def test_hotspot_network_device_cannot_be_manually_added(self):
+        registered_admin = admin.site._registry[
+            HotspotNetworkDevice
+        ]
+
+        self.assertFalse(
+            registered_admin.has_add_permission(None)
         )
 
     def test_hotspot_secret_hash_is_not_exposed_in_admin_configuration(self):
